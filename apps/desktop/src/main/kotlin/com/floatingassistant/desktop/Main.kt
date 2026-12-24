@@ -181,16 +181,24 @@ fun main(args: Array<String>) = application {
                         IpcProtocol.TYPE_HOST_WELCOME -> {
                             val dshVer = env.payload["dshVersion"]?.jsonPrimitive?.contentOrNull ?: "unknown"
                             System.err.println("[FloatingAssistant][IPC] Connected to DSH Host ($dshVer)")
-                            sharedBubbleController.show("已连接 DSH ($dshVer)", BubbleTone.SUCCESS, durationMs = 2200L)
+                            controlState = controlState.copy(hostStatusSummary = "已连接 DSH ($dshVer)")
+                            if (!controlState.remindersMuted) {
+                                sharedBubbleController.show("已连接 DSH ($dshVer)", BubbleTone.SUCCESS, durationMs = 2200L)
+                            }
                         }
                         IpcProtocol.TYPE_HOST_STATE_SNAPSHOT, IpcProtocol.TYPE_HOST_STATE_DELTA -> {
                             val statusStr = env.payload["status"]?.jsonPrimitive?.contentOrNull
+                            val summary = env.payload["summary"]?.jsonPrimitive?.contentOrNull
                             val status = IpcPetStatus.fromWire(statusStr)
                             if (status != null) {
-                                controlState = controlState.copy(petState = status.toPetAnimationState())
+                                controlState = controlState.copy(
+                                    petState = status.toPetAnimationState(),
+                                    hostStatusSummary = summary?.takeIf { it.isNotBlank() } ?: status.wireValue,
+                                )
                             }
                         }
                         IpcProtocol.TYPE_HOST_BUBBLE -> {
+                            if (controlState.remindersMuted) return@invokeLater
                             val text = env.payload["text"]?.jsonPrimitive?.contentOrNull
                             if (!text.isNullOrBlank()) {
                                 val tone = when (env.payload["tone"]?.jsonPrimitive?.contentOrNull?.lowercase()) {
@@ -250,7 +258,7 @@ fun main(args: Array<String>) = application {
     Tray(
         state = trayState,
         icon = trayPainter,
-        tooltip = "FloatingAssistant DSH 桌宠 (M0)",
+        tooltip = "FloatingAssistant (${controlState.hostStatusSummary})",
         onAction = {
             disableClickThroughNow()
             chatOpen = !chatOpen
@@ -260,9 +268,12 @@ fun main(args: Array<String>) = application {
                 disableClickThroughNow()
                 chatOpen = !chatOpen
             }
-            Item(if (inspectorOpen) "关闭 M0 实验面板" else "打开 M0 实验面板") {
+            Item(if (inspectorOpen) "关闭实验面板" else "打开实验面板") {
                 disableClickThroughNow()
                 inspectorOpen = !inspectorOpen
+            }
+            Item(if (controlState.remindersMuted) "恢复气泡提醒" else "暂停气泡提醒（免打扰）") {
+                controlState = controlState.copy(remindersMuted = !controlState.remindersMuted)
             }
             Item("强制关闭鼠标点穿") {
                 disableClickThroughNow()
@@ -552,6 +563,9 @@ fun main(args: Array<String>) = application {
                                         )
                                         sharedBubbleController.show(res.message, if (res.ok) BubbleTone.INFO else BubbleTone.WARNING)
                                     },
+                                    onToggleRemindersMuted = { muted ->
+                                        controlState = controlState.copy(remindersMuted = muted)
+                                    },
                                     onSelectScale = { sc ->
                                         controlState = controlState.copy(
                                             petScale = sc,
@@ -676,8 +690,13 @@ private fun PetSpriteWindowContent(
             menu.add(JMenuItem(if (chatOpen) "收起聊天" else "展开聊天").apply {
                 addActionListener { onToggleChat() }
             })
-            menu.add(JMenuItem(if (inspectorOpen) "关闭 M0 实验面板" else "打开 M0 实验面板").apply {
+            menu.add(JMenuItem(if (inspectorOpen) "关闭实验面板" else "打开实验面板").apply {
                 addActionListener { onToggleInspector() }
+            })
+            menu.add(JMenuItem(if (controlState.remindersMuted) "恢复气泡提醒" else "暂停气泡提醒（免打扰）").apply {
+                addActionListener {
+                    onUpdateControlState(controlState.copy(remindersMuted = !controlState.remindersMuted))
+                }
             })
             menu.addSeparator()
 

@@ -42,6 +42,8 @@ data class SpikeControlState(
     val clickThrough: Boolean = false,
     val noFocusStealWhenCollapsed: Boolean = false,
     val aboveFullscreen: Boolean = true,
+    val remindersMuted: Boolean = false,
+    val hostStatusSummary: String = "未连接",
     val petScale: Float = 1.0f,
     val lastAdapterLog: String = "就绪",
     val hotkeyStatus: String = "未初始化",
@@ -61,6 +63,7 @@ fun SpikeControlPanel(
     onToggleClickThrough: (Boolean) -> Unit,
     onToggleNoFocusSteal: (Boolean) -> Unit,
     onToggleAboveFullscreen: (Boolean) -> Unit,
+    onToggleRemindersMuted: (Boolean) -> Unit,
     onSelectScale: (Float) -> Unit,
     onSelectDiscoveredPack: (DiscoveredPetPack) -> Unit,
     onPickCustomPackDir: () -> Unit,
@@ -190,6 +193,7 @@ fun SpikeControlPanel(
             SectionHeader("3. 平台高风险能力实验")
             ToggleRow("窗口置顶 (Always on Top)", state.alwaysOnTop, true, onToggleAlwaysOnTop)
             ToggleRow("全屏上方 / 全桌面空间 (默认开启)", state.aboveFullscreen, true, onToggleAboveFullscreen)
+            ToggleRow("免打扰 / 暂停气泡提醒 (DND)", state.remindersMuted, true, onToggleRemindersMuted)
             ToggleRow("收起聊天时不抢焦点 (No Focus Steal)", state.noFocusStealWhenCollapsed, true, onToggleNoFocusSteal)
             ToggleRow("鼠标点穿 (实验项，6s 自动恢复)", state.clickThrough, true, onToggleClickThrough)
 
@@ -230,6 +234,7 @@ fun SpikeControlPanel(
                         appendLine("  #${m.index}${if (m.isPrimary) "*" else ""}: ${m.bounds.width}x${m.bounds.height} @ ${"%.2f".format(m.scaleX)}x")
                     }
                     appendLine("窗口: ${state.windowScreenInfo}")
+                    appendLine("DSH 状态: ${state.hostStatusSummary}")
                     appendLine("快捷键: ${state.hotkeyStatus}")
                     append("最近适配结果: ${state.lastAdapterLog}")
                 },
