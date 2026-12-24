@@ -21,6 +21,9 @@
   "engines": {
     "dsh": "^0.3.0-rc.5"
   },
+  "dependencies": {
+    "zod": "4.6.6"
+  },
   "scripts": {
     "sync:protocol": "node scripts/sync-protocol.mjs",
     "test": "node --test test/metadata.test.mjs test/supervisor.test.mjs test/session-state.test.mjs",

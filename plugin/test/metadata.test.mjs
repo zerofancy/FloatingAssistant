@@ -17,7 +17,7 @@ test('bundle manifest, locales and original icon describe M2', () => {
   assert.equal(manifest.exports['./icon'], './icon.svg')
   assert.ok(manifest.files.includes('lib/**/*.js'))
   assert.ok(manifest.files.includes('protocol/v1/codec.mjs'))
-  assert.equal(manifest.dependencies, undefined, 'no profile-installed npm runtime dependencies')
+  assert.equal(manifest.dependencies.zod, '4.6.6', 'pin the projection schema runtime to the Host baseline')
   const en = JSON.parse(read('locale/en.json'))
   const zh = JSON.parse(read('locale/zh.json'))
   assert.ok(en.meta.title && en.meta.description)
@@ -32,4 +32,15 @@ test('bundle manifest, locales and original icon describe M2', () => {
 
 test('bundled protocol codec exactly matches the repository source of truth', () => {
   assert.equal(read('protocol/v1/codec.mjs'), read('../protocol/v1/codec.mjs'))
+})
+
+test('plugin and its schema dependency load without DSH_INSTALL_DIR', async () => {
+  const previous = process.env.DSH_INSTALL_DIR
+  delete process.env.DSH_INSTALL_DIR
+  try {
+    const plugin = await import('../index.js')
+    assert.equal(plugin.name, 'floating-assistant')
+  } finally {
+    if (previous !== undefined) process.env.DSH_INSTALL_DIR = previous
+  }
 })

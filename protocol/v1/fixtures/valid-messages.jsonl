@@ -9,6 +9,8 @@
 {"protocolVersion":1,"type":"host.bubble","requestId":"notif-1","sessionId":"session-main","seq":14,"timestampMs":1766544014050,"payload":{"id":"b-1","text":"需要你确认工具执行权限","tone":"warning","durationMs":5000,"action":"open_dsh"}}
 {"protocolVersion":1,"type":"desktop.action.open_dsh","requestId":"open-1","sessionId":"session-main","seq":3,"timestampMs":1766544015000,"payload":{"reason":"approval"}}
 {"protocolVersion":1,"type":"host.state.delta","sessionId":"session-main","seq":15,"timestampMs":1766544018000,"payload":{"status":"completed","summary":"本轮任务已完成"}}
+{"protocolVersion":1,"type":"desktop.chat.sync","requestId":"sync-1","seq":4,"timestampMs":1766544019000,"payload":{"limit":50}}
+{"protocolVersion":1,"type":"host.chat.history","requestId":"sync-1","sessionId":"session-pet","seq":15,"timestampMs":1766544019100,"payload":{"sessionId":"session-pet","streaming":false,"activeRequestId":null,"messages":[{"id":"m-0","role":"user","text":"你好","timestampMs":1766544000000},{"id":"m-1","role":"assistant","text":"你好！有什么可以帮你？","timestampMs":1766544001000}]}}
 {"protocolVersion":1,"type":"desktop.chat.send","requestId":"chat-1","sessionId":"session-pet","seq":4,"timestampMs":1766544020000,"payload":{"text":"帮我总结一下今天的改动","clientMessageId":"cm-1"}}
 {"protocolVersion":1,"type":"host.chat.stream","requestId":"chat-1","sessionId":"session-pet","seq":16,"timestampMs":1766544020500,"payload":{"messageId":"msg-1","delta":"今天主要完成了 M0 浮窗与 IPC 协议设计。"}}
 {"protocolVersion":1,"type":"host.chat.done","requestId":"chat-1","sessionId":"session-pet","seq":17,"timestampMs":1766544021000,"payload":{"messageId":"msg-1","finishReason":"stop"}}

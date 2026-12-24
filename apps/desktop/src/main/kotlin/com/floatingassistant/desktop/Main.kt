@@ -41,6 +41,9 @@ import com.floatingassistant.desktop.assets.CodexPetLoader
 import com.floatingassistant.desktop.assets.CodexPetSprite
 import com.floatingassistant.desktop.assets.CodexSpriteSpec
 import com.floatingassistant.desktop.assets.PetAnimationState
+import com.floatingassistant.desktop.chat.ChatMessage
+import com.floatingassistant.desktop.chat.ChatRole
+import com.floatingassistant.desktop.chat.ChatStore
 import com.floatingassistant.desktop.ipc.IpcPetStatus
 import com.floatingassistant.desktop.ipc.IpcProtocol
 import com.floatingassistant.desktop.ipc.StdioIpcClient
@@ -59,7 +62,10 @@ import com.floatingassistant.desktop.ui.SpikeControlState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import java.awt.GraphicsEnvironment
@@ -77,12 +83,15 @@ import javax.swing.SwingUtilities
 private const val PET_WINDOW_TITLE = "FloatingAssistant-Pet"
 private const val BUBBLE_WINDOW_TITLE = "FloatingAssistant-Bubble"
 private const val PANEL_WINDOW_TITLE = "FloatingAssistant-Panel"
-private const val APP_VERSION = "0.1.0-m1"
+private const val APP_VERSION = "0.1.0-m3"
 
 fun main(args: Array<String>) = application {
     val ipcStdioMode = remember { args.any { it == "--ipc=stdio" } }
     val appScope = rememberCoroutineScope()
     val sharedBubbleController = remember(appScope) { DefaultBubbleController(appScope) }
+    val chatStore = remember(ipcStdioMode) { ChatStore(initialConnected = !ipcStdioMode) }
+    var chatUiState by remember(chatStore) { mutableStateOf(chatStore.state) }
+    var localDemoStreamJob by remember { mutableStateOf<Job?>(null) }
     val diagnostics = remember { PlatformDetector.collectDiagnostics() }
     val adapter = remember { PlatformWindowAdapter.create(diagnostics.os, diagnostics.displayServer) }
     val trayState = rememberTrayState()
@@ -182,9 +191,50 @@ fun main(args: Array<String>) = application {
                             val dshVer = env.payload["dshVersion"]?.jsonPrimitive?.contentOrNull ?: "unknown"
                             System.err.println("[FloatingAssistant][IPC] Connected to DSH Host ($dshVer)")
                             controlState = controlState.copy(hostStatusSummary = "已连接 DSH ($dshVer)")
+                            chatUiState = chatStore.onConnected()
+                            ipcClientRef?.sendChatSync(limit = 50, sessionId = chatStore.state.sessionId)
                             if (!controlState.remindersMuted) {
                                 sharedBubbleController.show("已连接 DSH ($dshVer)", BubbleTone.SUCCESS, durationMs = 2200L)
                             }
+                        }
+                        IpcProtocol.TYPE_HOST_CHAT_HISTORY -> {
+                            val sessId = env.payload["sessionId"]?.jsonPrimitive?.contentOrNull ?: env.sessionId
+                            val streaming = env.payload["streaming"]?.jsonPrimitive?.booleanOrNull ?: false
+                            val activeReq = env.payload["activeRequestId"]?.jsonPrimitive?.contentOrNull
+                            val rawMsgs = env.payload["messages"]?.jsonArray.orEmpty()
+                            val parsed = rawMsgs.mapNotNull { el ->
+                                val obj = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
+                                val id = obj["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                                val roleStr = obj["role"]?.jsonPrimitive?.contentOrNull ?: "assistant"
+                                val text = obj["text"]?.jsonPrimitive?.contentOrNull ?: ""
+                                val ts = obj["timestampMs"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
+                                val clientId = obj["clientMessageId"]?.jsonPrimitive?.contentOrNull
+                                ChatMessage(
+                                    id = id,
+                                    role = if (roleStr.equals("user", ignoreCase = true)) ChatRole.USER else ChatRole.ASSISTANT,
+                                    text = text,
+                                    timestampMs = ts,
+                                    clientMessageId = clientId,
+                                )
+                            }
+                            chatUiState = chatStore.onHistory(sessId, parsed, streaming, activeReq)
+                        }
+                        IpcProtocol.TYPE_HOST_CHAT_STREAM -> {
+                            val delta = env.payload["delta"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                            val msgId = env.payload["messageId"]?.jsonPrimitive?.contentOrNull
+                            chatUiState = chatStore.onStreamDelta(env.requestId, msgId, delta, env.sessionId)
+                        }
+                        IpcProtocol.TYPE_HOST_CHAT_DONE -> {
+                            val msgId = env.payload["messageId"]?.jsonPrimitive?.contentOrNull
+                            val reason = env.payload["finishReason"]?.jsonPrimitive?.contentOrNull
+                            val finalText = env.payload["text"]?.jsonPrimitive?.contentOrNull
+                            chatUiState = chatStore.onChatDone(env.requestId, msgId, reason, finalText, env.sessionId)
+                        }
+                        IpcProtocol.TYPE_HOST_CHAT_ERROR -> {
+                            val code = env.payload["code"]?.jsonPrimitive?.contentOrNull
+                            val msg = env.payload["message"]?.jsonPrimitive?.contentOrNull ?: "聊天请求失败"
+                            val retryable = env.payload["retryable"]?.jsonPrimitive?.booleanOrNull ?: false
+                            chatUiState = chatStore.onChatError(env.requestId, code, msg, retryable)
                         }
                         IpcProtocol.TYPE_HOST_STATE_SNAPSHOT, IpcProtocol.TYPE_HOST_STATE_DELTA -> {
                             val statusStr = env.payload["status"]?.jsonPrimitive?.contentOrNull
@@ -235,6 +285,7 @@ fun main(args: Array<String>) = application {
             },
             onEof = {
                 SwingUtilities.invokeLater {
+                    chatUiState = chatStore.onDisconnected("与 DSH Host 的连接已断开")
                     System.err.println("[FloatingAssistant][IPC] Host stdin closed (EOF), exiting to avoid orphan process")
                     exitApplication()
                 }
@@ -254,6 +305,56 @@ fun main(args: Array<String>) = application {
         }
     }
 
+    fun toggleChatOpen() {
+        val next = !chatOpen
+        chatOpen = next
+        if (next && ipcStdioMode) {
+            ipcClientRef?.sendChatSync(limit = 50, sessionId = chatStore.state.sessionId)
+        }
+    }
+
+    fun sendChatPrompt(text: String) {
+        val submitted = chatStore.submitPrompt(text) ?: return
+        chatUiState = chatStore.state
+        if (ipcStdioMode) {
+            ipcClientRef?.sendChatPrompt(submitted.text, submitted.requestId, submitted.sessionId)
+        } else {
+            localDemoStreamJob?.cancel()
+            controlState = controlState.copy(petState = PetAnimationState.RUNNING)
+            localDemoStreamJob = appScope.launch {
+                val chunks = listOf(
+                    "已收到 **", submitted.text, "**。\n",
+                    "当前处于本地预览模式，示例代码块：\n```kotlin\nprintln(\"Hello DSH Pet\")\n```"
+                )
+                try {
+                    for (chunk in chunks) {
+                        delay(220L)
+                        chatUiState = chatStore.onStreamDelta(submitted.requestId, "local-${submitted.requestId}", chunk)
+                    }
+                    chatUiState = chatStore.onChatDone(submitted.requestId, "local-${submitted.requestId}", "stop")
+                    controlState = controlState.copy(petState = PetAnimationState.WAVING)
+                    delay(1400L)
+                    controlState = controlState.copy(petState = PetAnimationState.IDLE)
+                } finally {
+                    localDemoStreamJob = null
+                }
+            }
+        }
+    }
+
+    fun stopChatGeneration() {
+        val cancel = chatStore.requestCancel() ?: return
+        chatUiState = chatStore.state
+        if (ipcStdioMode) {
+            ipcClientRef?.sendChatCancel(cancel.targetRequestId, cancel.sessionId)
+        } else {
+            localDemoStreamJob?.cancel()
+            localDemoStreamJob = null
+            chatUiState = chatStore.onChatDone(cancel.targetRequestId, null, "cancelled")
+            controlState = controlState.copy(petState = PetAnimationState.IDLE)
+        }
+    }
+
     // System Tray menu
     Tray(
         state = trayState,
@@ -261,14 +362,14 @@ fun main(args: Array<String>) = application {
         tooltip = "FloatingAssistant (${controlState.hostStatusSummary})",
         onAction = {
             disableClickThroughNow()
-            if (!ipcStdioMode) chatOpen = !chatOpen
+            toggleChatOpen()
         },
         menu = {
+            Item(if (chatOpen) "收起聊天" else "展开聊天") {
+                disableClickThroughNow()
+                toggleChatOpen()
+            }
             if (!ipcStdioMode) {
-                Item(if (chatOpen) "收起聊天" else "展开聊天") {
-                    disableClickThroughNow()
-                    chatOpen = !chatOpen
-                }
                 Item(if (inspectorOpen) "关闭实验面板" else "打开实验面板") {
                     disableClickThroughNow()
                     inspectorOpen = !inspectorOpen
@@ -348,7 +449,7 @@ fun main(args: Array<String>) = application {
                     bubbleController = sharedBubbleController,
                     onUpdateControlState = { update -> controlState = update(controlState) },
                     onPetMoved = { petBoundsVersion++ },
-                    onToggleChat = { chatOpen = !chatOpen },
+                    onToggleChat = ::toggleChatOpen,
                     onToggleInspector = { inspectorOpen = !inspectorOpen },
                     onResetPosition = ::resetPetPosition,
                     onOpenDshMainWindow = {
@@ -427,13 +528,13 @@ fun main(args: Array<String>) = application {
     // ==================== 3. Independent Panel Window (Smart Avoidance & Screen Clamping) ====================
     if (chatOpen || inspectorOpen) {
         val panelW = when {
-            chatOpen && inspectorOpen -> 684
+            chatOpen && inspectorOpen -> 704
             inspectorOpen -> 352
-            else -> 332
+            else -> 352
         }
         val panelH = when {
             inspectorOpen -> 480
-            else -> 320
+            else -> 380
         }
 
         val computePanelPos: () -> WindowPosition = {
@@ -508,8 +609,15 @@ fun main(args: Array<String>) = application {
                         ) {
                             if (chatOpen) {
                                 FloatingChatPanel(
-                                    onStateChange = { controlState = controlState.copy(petState = it) },
+                                    chatState = chatUiState,
+                                    isIpcMode = ipcStdioMode,
+                                    onSendPrompt = ::sendChatPrompt,
+                                    onStopGeneration = ::stopChatGeneration,
+                                    onRetryLastPrompt = {
+                                        chatUiState.retryablePrompt?.let { sendChatPrompt(it) }
+                                    },
                                     onOpenDshMainWindow = {
+                                        ipcClientRef?.sendOpenDsh("chat_panel", chatUiState.sessionId)
                                         val res = adapter.openDshMainWindow()
                                         controlState = controlState.copy(lastAdapterLog = res.message)
                                         sharedBubbleController.show(res.message, if (res.ok) BubbleTone.INFO else BubbleTone.WARNING)
@@ -691,10 +799,10 @@ private fun PetSpriteWindowContent(
     fun showPetContextMenu() {
         SwingUtilities.invokeLater {
             val menu = JPopupMenu()
+            menu.add(JMenuItem(if (chatOpen) "收起聊天" else "展开聊天").apply {
+                addActionListener { onToggleChat() }
+            })
             if (localDemoControls) {
-                menu.add(JMenuItem(if (chatOpen) "收起聊天" else "展开聊天").apply {
-                    addActionListener { onToggleChat() }
-                })
                 menu.add(JMenuItem(if (inspectorOpen) "关闭实验面板" else "打开实验面板").apply {
                     addActionListener { onToggleInspector() }
                 })
@@ -814,7 +922,7 @@ private fun PetSpriteWindowContent(
                         }
                     }
                 },
-                onDoubleClick = onToggleChat.takeIf { localDemoControls },
+                onDoubleClick = onToggleChat,
             ),
     ) {
         CodexPetSprite(

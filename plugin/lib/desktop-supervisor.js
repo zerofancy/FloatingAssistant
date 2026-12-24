@@ -338,6 +338,10 @@ export class DesktopSupervisor extends EventEmitter {
       this.emit('openDsh', { reason: payload.reason, sessionId: envelope.sessionId })
       return
     }
+    if (type === 'desktop.chat.sync') {
+      this.#send(record, 'host.chat.history', { sessionId: null, streaming: false, activeRequestId: null, messages: [] }, { requestId })
+      return
+    }
     if (type === 'desktop.chat.send' || type === 'desktop.chat.cancel') {
       this.#send(record, 'host.chat.error', { code: 'M3_NOT_IMPLEMENTED', message: 'Pet chat is scheduled for M3', retryable: false }, { requestId })
       return

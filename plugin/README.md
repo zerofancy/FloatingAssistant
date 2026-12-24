@@ -4,6 +4,12 @@ This Host-only ESM bundle owns one Compose Desktop process and shows live DSH se
 
 The desktop child receives a minimal environment allowlist rather than DSH provider credentials. Desktop logs remain on stderr. The bundled `protocol/v1/codec.mjs` is synchronized from the repository protocol source and checked by tests.
 
+## Development setup
+
+The live-session projection uses `zod@4.6.6`, matching the DSH 0.3.0-rc.5 projection baseline. It is an explicit package dependency, not a package resolved through `DSH_INSTALL_DIR`; that environment variable is not guaranteed inside Desktop's Host process.
+
+After checkout or a dependency change, run `pnpm --dir plugin install --frozen-lockfile --ignore-scripts` before installing or reloading this linked source directory. A profile's `link:` dependency does not prepare the source directory's own dependencies. Keep `pnpm-lock.yaml`; do not commit `node_modules/`.
+
 ## Configuration
 
 The default configuration resolves the repository Uber-JAR for the current OS/architecture and Java from `FLOATING_ASSISTANT_JAVA`, `JAVA_HOME`, or `PATH`. Set overrides in the profile's bundle config, not in this package's patch:

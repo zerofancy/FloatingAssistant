@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { initialState, reduceSession, aggregateSessions } from '../lib/session-state.js'
+import { z } from 'zod'
+import { initialState, reduceSession, aggregateSessions, projectionDefinition } from '../lib/session-state.js'
 import { observeWaterfall, watchSessions } from '../lib/session-observer.js'
 import { ReminderPolicy } from '../lib/reminder-policy.js'
 
@@ -10,6 +11,20 @@ const turnEnd = (seq, kind, turn = 1, time = Date.now()) => ({ type: 'turn/end',
 const call = (seq, callId, turn = 1) => ({ type: 'tool/call', data: { turn, callId }, seq })
 const result = (seq, toolCallId, isError = false) => ({ type: 'tool/result', data: { turn: 1, message: { toolCallId, isError } }, seq })
 const tick = () => new Promise(resolve => setImmediate(resolve))
+
+test('projection state schema validates restored checkpoints without host environment variables', () => {
+  const definition = projectionDefinition(z)
+  const checkpoint = initialState({}, 0)
+  assert.deepEqual(definition.stateSchema.parse(checkpoint), checkpoint)
+  assert.throws(() => definition.stateSchema.parse({ ...checkpoint, status: 'unknown' }))
+  const previousInstallDir = process.env.DSH_INSTALL_DIR
+  delete process.env.DSH_INSTALL_DIR
+  try {
+    assert.deepEqual(definition.init({}, 0), checkpoint)
+  } finally {
+    if (previousInstallDir !== undefined) process.env.DSH_INSTALL_DIR = previousInstallDir
+  }
+})
 
 test('folds own turn boundaries, parallel tools and failure without retaining content', () => {
   const initial = initialState({}, 1)

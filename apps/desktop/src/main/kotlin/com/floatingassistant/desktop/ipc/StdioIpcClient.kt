@@ -141,6 +141,14 @@ class StdioIpcClient(
         )
     }
 
+    fun sendChatSync(limit: Int = 50, sessionId: String? = null) {
+        send(
+            type = IpcProtocol.TYPE_DESKTOP_CHAT_SYNC,
+            sessionId = sessionId,
+            payload = buildJsonObject { put("limit", limit.coerceIn(1, 200)) },
+        )
+    }
+
     private fun scheduleHeartbeat(intervalMs: Long) {
         val safeInterval = intervalMs.coerceIn(2_000L, 60_000L)
         heartbeatTask?.cancel(false)

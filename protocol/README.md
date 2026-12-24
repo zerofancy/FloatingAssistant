@@ -47,6 +47,7 @@
 | `desktop.heartbeat` | 周期心跳（建议每 `10s`，超时 `30s`） | `uptimeMs`, `chatOpen` |
 | `desktop.chat.send` | 用户在浮窗发送聊天消息（M3） | `text`, `clientMessageId` |
 | `desktop.chat.cancel` | 用户点击停止生成（M3） | `targetRequestId` |
+| `desktop.chat.sync` | 请求同步专属会话历史与当前生成状态（M3） | `limit`（可选，默认 `50`） |
 | `desktop.action.open_dsh` | 用户点击提醒要求回到 DSH 主窗 | `reason`（如 `approval` / `question` / `chat_fallback`） |
 | `protocol.error` | 上报收到的非法消息或协议错误 | `code`, `message`, `rawSnippet` |
 
@@ -59,8 +60,9 @@
 | `host.state.snapshot` | 全量状态快照（初始连接、重连或对齐时） | `status`, `summary`, `activeSessionCount`, `pendingAttention` |
 | `host.state.delta` | 增量状态变化 | `status`, `summary`, `toolName` |
 | `host.bubble` | 非模态气泡提醒 | `id`, `text`, `tone`（`info`/`success`/`warning`/`error`）, `durationMs`, `action`（可选 `open_dsh`） |
+| `host.chat.history` | 下发专属会话历史快照与生成中状态（M3） | `sessionId`, `messages`（`{id, clientMessageId?, role, text, timestampMs}`）, `streaming`, `activeRequestId` |
 | `host.chat.stream` | 专属会话流式回复增量（M3） | `delta`, `messageId` |
-| `host.chat.done` | 专属会话本轮回复完成（M3） | `messageId`, `finishReason`（`stop`/`cancelled`） |
+| `host.chat.done` | 专属会话本轮回复完成（M3） | `messageId`, `finishReason`（`stop`/`cancelled`）, `text`（可选最终正文对齐） |
 | `host.chat.error` | 专属会话回复异常（M3） | `code`, `message`, `retryable` |
 | `host.shutdown` | 宿主请求桌面进程优雅退出 | `reason`（`plugin_disabled`/`dsh_exit`/`reload`） |
 | `protocol.error` | 宿主上报协议错误 | `code`, `message` |

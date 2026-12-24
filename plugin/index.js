@@ -1,5 +1,4 @@
-import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { z } from 'zod'
 import { DesktopSupervisor } from './lib/desktop-supervisor.js'
 import { detectDshVersion, pluginVersion, resolveDesktopLaunch } from './lib/config.js'
 import { watchSessions } from './lib/session-observer.js'
@@ -24,9 +23,9 @@ export async function apply(ctx, config = {}) {
     logger.info?.('[FloatingAssistant] Desktop autoStart is disabled')
     return
   }
-  // Use the schema library shipped with the Host, including Desktop's ASAR install.
+  // Match the Host's projection schema API without relying on its private module paths.
   const handle = launch.mockDemoOnReady ? null : await ctx.sessionProjections.register(projectionDefinition(
-    createRequire(join(process.env.DSH_INSTALL_DIR, 'package.json'))('zod').z,
+    z,
   ))
   ctx.effect(() => {
     const supervisor = new DesktopSupervisor({

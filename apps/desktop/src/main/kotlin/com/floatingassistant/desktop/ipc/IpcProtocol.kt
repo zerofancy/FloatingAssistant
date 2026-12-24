@@ -19,6 +19,7 @@ object IpcProtocol {
     const val TYPE_DESKTOP_HEARTBEAT = "desktop.heartbeat"
     const val TYPE_DESKTOP_CHAT_SEND = "desktop.chat.send"
     const val TYPE_DESKTOP_CHAT_CANCEL = "desktop.chat.cancel"
+    const val TYPE_DESKTOP_CHAT_SYNC = "desktop.chat.sync"
     const val TYPE_DESKTOP_ACTION_OPEN_DSH = "desktop.action.open_dsh"
 
     // Host -> Desktop
@@ -27,6 +28,7 @@ object IpcProtocol {
     const val TYPE_HOST_STATE_SNAPSHOT = "host.state.snapshot"
     const val TYPE_HOST_STATE_DELTA = "host.state.delta"
     const val TYPE_HOST_BUBBLE = "host.bubble"
+    const val TYPE_HOST_CHAT_HISTORY = "host.chat.history"
     const val TYPE_HOST_CHAT_STREAM = "host.chat.stream"
     const val TYPE_HOST_CHAT_DONE = "host.chat.done"
     const val TYPE_HOST_CHAT_ERROR = "host.chat.error"
@@ -40,12 +42,14 @@ object IpcProtocol {
         TYPE_DESKTOP_HEARTBEAT,
         TYPE_DESKTOP_CHAT_SEND,
         TYPE_DESKTOP_CHAT_CANCEL,
+        TYPE_DESKTOP_CHAT_SYNC,
         TYPE_DESKTOP_ACTION_OPEN_DSH,
         TYPE_HOST_WELCOME,
         TYPE_HOST_HEARTBEAT_ACK,
         TYPE_HOST_STATE_SNAPSHOT,
         TYPE_HOST_STATE_DELTA,
         TYPE_HOST_BUBBLE,
+        TYPE_HOST_CHAT_HISTORY,
         TYPE_HOST_CHAT_STREAM,
         TYPE_HOST_CHAT_DONE,
         TYPE_HOST_CHAT_ERROR,
