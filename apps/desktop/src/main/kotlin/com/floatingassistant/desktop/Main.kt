@@ -646,12 +646,11 @@ fun main(args: Array<String>) = application {
 
     // ==================== 3. Independent Panel Window (Smart Avoidance & Screen Clamping) ====================
     if (chatOpen || settingsOpen || inspectorOpen) {
-        val openCount = listOf(chatOpen, settingsOpen, inspectorOpen).count { it }
-        val panelW = (openCount * 348 + 8).coerceAtLeast(352)
+        val panelW = (if (chatOpen) 380 else 0) + (if (settingsOpen) 348 else 0) + (if (inspectorOpen) 348 else 0) + 8
         val panelH = when {
             inspectorOpen -> 480
             settingsOpen -> 452
-            else -> 380
+            else -> 440
         }
 
         val computePanelPos: () -> WindowPosition = {

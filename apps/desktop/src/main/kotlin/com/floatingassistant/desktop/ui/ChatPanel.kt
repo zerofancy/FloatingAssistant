@@ -1,52 +1,61 @@
 package com.floatingassistant.desktop.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -58,9 +67,14 @@ import com.floatingassistant.desktop.chat.ChatPhase
 import com.floatingassistant.desktop.chat.ChatRole
 import com.floatingassistant.desktop.chat.ChatUiState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
- * M3 Floating Chat Panel backed by ChatUiState (supports both real DSH IPC and standalone local demo).
+ * M3/M4 Floating Chat Panel backed by ChatUiState.
+ * Features:
+ * - Scrollable message list with native VerticalScrollbar and exact auto-scroll to bottom
+ * - Full text selection (SelectionContainer) + one-click Copy on messages & code blocks
+ * - Multi-line compact input matching body font size (12sp) with Enter send / Shift+Enter newline
  */
 @Composable
 fun FloatingChatPanel(
@@ -74,8 +88,11 @@ fun FloatingChatPanel(
     modifier: Modifier = Modifier,
 ) {
     var inputText by remember { mutableStateOf("") }
-    val listState = rememberLazyListState()
+    val messageScrollState = rememberScrollState()
+    val inputScrollState = rememberScrollState()
     var elapsedSec by remember { mutableLongStateOf(0L) }
+    var forceScrollToBottomTick by remember { mutableIntStateOf(0) }
+    var prevMessageCount by remember { mutableIntStateOf(0) }
 
     // Continuous feedback ticker while sending / streaming
     LaunchedEffect(chatState.isBusy, chatState.streamingStartedAtMs) {
@@ -90,11 +107,22 @@ fun FloatingChatPanel(
         }
     }
 
-    // Auto-scroll to latest message / streaming token
-    val lastMsgLen = chatState.messages.lastOrNull()?.text?.length ?: 0
-    LaunchedEffect(chatState.messages.size, lastMsgLen) {
-        if (chatState.messages.isNotEmpty()) {
-            listState.animateScrollToItem(chatState.messages.lastIndex)
+    // Track new messages so we always scroll to bottom on send or initial history load
+    LaunchedEffect(chatState.messages.size) {
+        if (chatState.messages.size > prevMessageCount) {
+            forceScrollToBottomTick++
+        }
+        prevMessageCount = chatState.messages.size
+    }
+
+    // Scroll smoothly to the exact bottom whenever maxValue grows after send or while near bottom during streaming
+    LaunchedEffect(messageScrollState.maxValue, forceScrollToBottomTick) {
+        val maxVal = messageScrollState.maxValue
+        if (maxVal > 0) {
+            val nearBottom = (maxVal - messageScrollState.value) <= 180
+            if (nearBottom || forceScrollToBottomTick > 0) {
+                messageScrollState.scrollTo(maxVal)
+            }
         }
     }
 
@@ -102,6 +130,7 @@ fun FloatingChatPanel(
         val trimmed = inputText.trim()
         if (trimmed.isEmpty() || chatState.isBusy || chatState.phase == ChatPhase.OFFLINE) return
         inputText = ""
+        forceScrollToBottomTick++
         onSendPrompt(trimmed)
     }
 
@@ -125,7 +154,8 @@ fun FloatingChatPanel(
 
     Surface(
         modifier = modifier
-            .width(340.dp)
+            .width(372.dp)
+            .fillMaxHeight()
             .semantics { contentDescription = "DSH 桌宠对话面板" }
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown && ev.key == Key.Escape) {
@@ -141,7 +171,7 @@ fun FloatingChatPanel(
         shadowElevation = 10.dp,
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.fillMaxSize().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Header
@@ -190,33 +220,49 @@ fun FloatingChatPanel(
                 }
             }
 
-            // Message list
-            LazyColumn(
-                state = listState,
+            // Scrollable & selectable message area
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 140.dp, max = 230.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    .weight(1f)
+                    .fillMaxWidth(),
             ) {
-                if (chatState.messages.isEmpty()) {
-                    item(key = "empty") {
-                        Text(
-                            text = if (chatState.phase == ChatPhase.OFFLINE) {
-                                "尚未连接到 DSH，连接后即可向专属桌宠会话提问。"
-                            } else {
-                                "发一条消息开始桌宠专属对话（不会污染工作台主会话）。"
-                            },
-                            color = Color(0xFF64748B),
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp,
-                            modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp),
-                        )
-                    }
-                } else {
-                    items(chatState.messages, key = { it.id }) { entry ->
-                        ChatBubbleItem(entry)
+                SelectionContainer(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(end = 8.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(messageScrollState),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (chatState.messages.isEmpty()) {
+                            DisableSelection {
+                                Text(
+                                    text = if (chatState.phase == ChatPhase.OFFLINE) {
+                                        "尚未连接到 DSH，连接后即可向专属桌宠会话提问。"
+                                    } else {
+                                        "发一条消息开始桌宠专属对话（不会污染工作台主会话）。"
+                                    },
+                                    color = Color(0xFF64748B),
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp),
+                                )
+                            }
+                        } else {
+                            chatState.messages.forEach { entry ->
+                                ChatBubbleItem(entry)
+                            }
+                        }
                     }
                 }
+
+                VerticalScrollbar(
+                    adapter = rememberScrollbarAdapter(messageScrollState),
+                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                )
             }
 
             // Error + Retry bar
@@ -236,12 +282,15 @@ fun FloatingChatPanel(
                             text = chatState.lastErrorMessage,
                             color = Color(0xFFFCA5A5),
                             fontSize = 11.sp,
-                            lineHeight = 14.sp,
+                            lineHeight = 15.sp,
                             modifier = Modifier.weight(1f),
                         )
                         if (chatState.retryablePrompt != null && !chatState.isBusy && chatState.phase != ChatPhase.OFFLINE) {
                             TextButton(
-                                onClick = onRetryLastPrompt,
+                                onClick = {
+                                    forceScrollToBottomTick++
+                                    onRetryLastPrompt()
+                                },
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                             ) {
                                 Text("重试", color = Color(0xFFFDE047), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
@@ -251,43 +300,67 @@ fun FloatingChatPanel(
                 }
             }
 
-            // Input & Send / Stop controls
+            // Compact multi-line input (same 12sp font as body, expands up to 5 lines + scrolls)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                OutlinedTextField(
-                    value = inputText,
-                    onValueChange = { inputText = it },
-                    enabled = chatState.phase != ChatPhase.OFFLINE,
-                    placeholder = {
-                        Text(
-                            text = if (chatState.phase == ChatPhase.OFFLINE) "等待连接 DSH..." else "输入问题，Enter 发送 / Shift+Enter 换行",
-                            color = Color(0xFF64748B),
-                            fontSize = 11.sp,
-                        )
-                    },
-                    singleLine = false,
-                    maxLines = 3,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color(0xFFF8FAFC),
-                        unfocusedTextColor = Color(0xFFF8FAFC),
-                        focusedBorderColor = Color(0xFF38BDF8),
-                        unfocusedBorderColor = Color(0xFF334155),
-                        cursorColor = Color(0xFF38BDF8),
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFF0F172A),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (chatState.phase == ChatPhase.OFFLINE) Color(0xFF1E293B) else Color(0xFF334155),
                     ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .onPreviewKeyEvent { ev ->
-                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.Enter && !ev.isShiftPressed) {
-                                trySend()
-                                true
-                            } else {
-                                false
-                            }
-                        },
-                )
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 36.dp, max = 96.dp)
+                            .verticalScroll(inputScrollState)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (inputText.isEmpty()) {
+                            Text(
+                                text = if (chatState.phase == ChatPhase.OFFLINE) {
+                                    "等待连接 DSH..."
+                                } else {
+                                    "输入问题，Enter 发送 / Shift+Enter 换行"
+                                },
+                                color = Color(0xFF64748B),
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                            )
+                        }
+                        BasicTextField(
+                            value = inputText,
+                            onValueChange = { inputText = it },
+                            enabled = chatState.phase != ChatPhase.OFFLINE,
+                            textStyle = TextStyle(
+                                color = Color(0xFFF8FAFC),
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                            ),
+                            cursorBrush = SolidColor(Color(0xFF38BDF8)),
+                            singleLine = false,
+                            maxLines = 20,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .semantics { contentDescription = "聊天输入框" }
+                                .onPreviewKeyEvent { ev ->
+                                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.Enter && !ev.isShiftPressed) {
+                                        trySend()
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                },
+                        )
+                    }
+                }
 
                 if (chatState.isBusy) {
                     OutlinedButton(
@@ -320,6 +393,10 @@ fun FloatingChatPanel(
 @Composable
 private fun ChatBubbleItem(entry: ChatMessage) {
     val isUser = entry.role == ChatRole.USER
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    var copied by remember { mutableStateOf(false) }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
@@ -329,31 +406,56 @@ private fun ChatBubbleItem(entry: ChatMessage) {
             color = if (isUser) Color(0xFF2563EB) else Color(0xFF1E293B),
             border = if (entry.isStopped) BorderStroke(1.dp, Color(0x66F59E0B)) else null,
         ) {
-            SelectionContainer {
-                Column(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (isUser) {
-                        Text(
-                            text = entry.text,
-                            color = Color(0xFFF8FAFC),
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                        )
-                    } else {
-                        val display = when {
-                            entry.text.isNotEmpty() -> entry.text + if (entry.isStreaming) " ▍" else ""
-                            entry.isStreaming -> "思考中..."
-                            else -> ""
-                        }
-                        MarkdownMessageContent(display)
-                        if (entry.isStopped) {
-                            Text(
-                                text = "已停止生成",
-                                color = Color(0xFFFBBF24),
-                                fontSize = 10.sp,
-                            )
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (isUser) {
+                    Text(
+                        text = entry.text,
+                        color = Color(0xFFF8FAFC),
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
+                } else {
+                    val display = when {
+                        entry.text.isNotEmpty() -> entry.text + if (entry.isStreaming) " ▍" else ""
+                        entry.isStreaming -> "思考中..."
+                        else -> ""
+                    }
+                    MarkdownMessageContent(display)
+                    if (!entry.isStreaming && entry.text.isNotEmpty()) {
+                        DisableSelection {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (entry.isStopped) {
+                                    Text(
+                                        text = "已停止生成",
+                                        color = Color(0xFFFBBF24),
+                                        fontSize = 10.sp,
+                                    )
+                                } else {
+                                    Box(Modifier.size(1.dp))
+                                }
+                                Text(
+                                    text = if (copied) "已复制" else "复制",
+                                    color = if (copied) Color(0xFF4ADE80) else Color(0xFF94A3B8),
+                                    fontSize = 10.sp,
+                                    modifier = Modifier
+                                        .clickable {
+                                            clipboard.setText(AnnotatedString(entry.text))
+                                            copied = true
+                                            scope.launch {
+                                                delay(1500L)
+                                                copied = false
+                                            }
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -447,6 +549,9 @@ private fun formatInlineMarkdown(text: String): AnnotatedString = buildAnnotated
 @Composable
 private fun MarkdownMessageContent(text: String) {
     val blocks = remember(text) { parseMarkdownBlocks(text) }
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         blocks.forEach { block ->
             when (block) {
@@ -455,10 +560,11 @@ private fun MarkdownMessageContent(text: String) {
                         text = formatInlineMarkdown(block.text),
                         color = Color(0xFFF8FAFC),
                         fontSize = 12.sp,
-                        lineHeight = 16.sp,
+                        lineHeight = 17.sp,
                     )
                 }
                 is MarkdownBlock.CodeBlock -> {
+                    var codeCopied by remember(block.code) { mutableStateOf(false) }
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = Color(0xFF0B1120),
@@ -469,13 +575,32 @@ private fun MarkdownMessageContent(text: String) {
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            if (block.language.isNotBlank()) {
-                                Text(
-                                    text = block.language,
-                                    color = Color(0xFF64748B),
-                                    fontSize = 9.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                )
+                            DisableSelection {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = block.language.ifBlank { "code" },
+                                        color = Color(0xFF64748B),
+                                        fontSize = 9.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                    Text(
+                                        text = if (codeCopied) "已复制" else "复制代码",
+                                        color = if (codeCopied) Color(0xFF4ADE80) else Color(0xFF38BDF8),
+                                        fontSize = 9.sp,
+                                        modifier = Modifier.clickable {
+                                            clipboard.setText(AnnotatedString(block.code))
+                                            codeCopied = true
+                                            scope.launch {
+                                                delay(1500L)
+                                                codeCopied = false
+                                            }
+                                        },
+                                    )
+                                }
                             }
                             Text(
                                 text = block.code,
