@@ -1,10 +1,10 @@
 # FloatingAssistant
 
-> **WIP (Work in Progress)** — 已完成 M0 桌面端与 M1 DSH Host 生命周期/模拟链路；M2 真实会话状态与完整跨平台实机验收尚未完成，接口、目录结构和交互仍可能调整。
+> **WIP (Work in Progress)** — 已完成 M0 桌面端与 M1 Host 生命周期；M2 已接入真实会话状态和提醒，Windows / Linux 实机验收仍待完成，M3 聊天未开放。
 
 跨平台 **DeepSeek Harness (DSH)** 桌宠应用，采用 **Compose Desktop（Kotlin/JVM）独立透明悬浮窗 + DSH Host 插件（Node.js/ESM）** 架构，目标支持 Windows、Linux 和 macOS。
 
-## 当前进度（M0 + M1）
+## 当前进度（M0–M2）
 
 - [x] Compose Desktop 透明、无边框、置顶桌宠悬浮窗（默认支持全屏上方 / 全桌面空间）
 - [x] 独立桌宠窗 / 按需气泡窗 / 独立面板窗（展开或关闭面板时桌宠不跳动，面板自动避让桌宠与屏幕边缘）
@@ -14,7 +14,8 @@
 - [x] **v1 IPC 协议与桌面端 `--ipc=stdio`**：完成 `stdin/stdout` JSON Lines 协议规范、Node.js ESM 编解码器、Kotlin 端接入及双端共享契约测试
 - [x] M1：DSH Host-only ESM bundle、握手/心跳、256 KiB 有界读取、有限退避重连、`ctx.effect()` 安全回收及模拟状态气泡
 - [x] M1 隔离验收：安装、启用/禁用、卸载、双语文档与图标资源、真实 Uber-JAR 联调和测试说明
-- [ ] M2：真实 DSH 会话状态与非模态提醒
+- [x] M2 实现与 macOS 隔离验收：多会话真实状态、完成/审批/提问提醒、免打扰及重连快照
+- [ ] M2 Windows / Linux 实机验收
 - [ ] M3：浮窗专属会话聊天与流式输出
 
 详见 [ROADMAP.md](ROADMAP.md) 与 [docs/](docs/)：
@@ -23,8 +24,11 @@
 - [Codex Pets 素材兼容规范](docs/codex-pets-asset-compat.md)
 - [M1 开发构建与隔离安装](docs/m1-dev-and-install.md)
 - [M1 实现与验收记录](docs/m1-verification.md)
+- [M2 实现与验收记录](docs/m2-verification.md)
 
-## 本地运行（M0 Spike）
+在 DSH 中启用 [Host 插件](plugin/README.md)后，桌宠默认显示真实状态。审批和提问须回 DSH 处理，桌宠不会代操作。可通过桌宠菜单在本次运行中暂停气泡；如需跨重启静音，在 Host 配置中设 `dnd: true` / `remindersEnabled: false`。免打扰不影响状态显示。M1 演示仅在显式开启 `mockDemoOnReady` 时运行。
+
+## 独立运行（M0 演示，不连接 DSH）
 
 需要 **JDK 21**。
 

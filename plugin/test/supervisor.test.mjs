@@ -187,16 +187,18 @@ test('forces cleanup when a child ignores shutdown and SIGTERM', async t => {
 test('sanitizes inherited credentials and validates command overrides', () => {
   const env = desktopEnvironment({
     PATH: '/usr/bin', HOME: '/tmp/test-home', LC_TIME: 'zh_CN.UTF-8',
-    DEEPSEEK_API_KEY: 'must-not-pass', OPENAI_API_KEY: 'must-not-pass',
+    DEEPSEEK_API_KEY: 'must-not-pass', OPENAI_API_KEY: 'must-not-pass', LC_MODEL_API_KEY: 'must-not-pass',
     DSH_INSTALL_DIR: '/private/runtime',
   })
   assert.equal(env.PATH, '/usr/bin')
   assert.equal(env.LC_TIME, 'zh_CN.UTF-8')
   assert.equal('DEEPSEEK_API_KEY' in env, false)
   assert.equal('OPENAI_API_KEY' in env, false)
+  assert.equal('LC_MODEL_API_KEY' in env, false)
   assert.equal('DSH_INSTALL_DIR' in env, false)
   const launch = resolveDesktopLaunch({ desktopCommand: process.execPath, desktopArgs: ['--version'] }, {})
   assert.deepEqual(launch.args.slice(-2), ['--version', '--ipc=stdio'])
+  assert.deepEqual([launch.mockDemoOnReady, launch.remindersEnabled, launch.dnd], [false, true, false])
 })
 
 test('plugin registers ctx.effect cleanup and turns bad paths into an isolated startup diagnostic', async () => {
@@ -206,13 +208,35 @@ test('plugin registers ctx.effect cleanup and turns bad paths into an isolated s
     logger: () => ({ ...quietLogger, error: message => errors.push(message) }),
     effect: callback => { effect = callback },
   }
-  assert.throws(() => apply(ctx, { desktopCommand: '/definitely/missing/floating-assistant' }), /could not start the desktop runtime/)
+  await assert.rejects(apply(ctx, { desktopCommand: '/definitely/missing/floating-assistant' }), /could not start the desktop runtime/)
   assert.equal(effect, undefined)
   assert.match(errors.join('\n'), /not found/)
-  apply(ctx, { desktopCommand: process.execPath, autoStart: false })
+  await apply(ctx, { desktopCommand: process.execPath, autoStart: false })
+  assert.equal(effect, undefined)
+  await apply(ctx, { desktopCommand: process.execPath, mockDemoOnReady: true })
   const dispose = effect()
   assert.equal(typeof dispose, 'function')
   await dispose()
+})
+
+test('ready and reconnect snapshot current real state without replaying a prior bubble', async t => {
+  const { supervisor, sent, exits, events } = await setup(t, 'normal', { readyTimeoutMs: 1000, restartBackoffMs: 100 })
+  supervisor.updateState('s1', { status: 'thinking' })
+  await waitFor(() => sent.some(item => item.type === 'host.state.snapshot'), 'first snapshot')
+  assert.equal(sent.find(item => item.type === 'host.state.snapshot').envelope.payload.status, 'thinking')
+  const firstPid = supervisor.activePid
+  assert.equal(supervisor.sendBubble('s1', { id: 'done', text: 'done', tone: 'success', action: 'open_dsh' }), true)
+  await waitFor(async () => (await events()).some(item => item.type === 'host.bubble'), 'delivered bubble')
+  process.kill(firstPid, 'SIGKILL')
+  await waitFor(() => exits.length, 'first exit')
+  supervisor.updateState('s2', { status: 'waiting_answer', activeSessionCount: 1, pendingAttention: true })
+  assert.equal(supervisor.sendBubble('s2', { id: 'offline', text: 'offline', tone: 'warning' }), false)
+  const reconnected = await waitFor(() => sent.find(item => item.type === 'host.state.snapshot' && item.pid !== firstPid), 'reconnect snapshot')
+  assert.equal(reconnected.envelope.payload.status, 'waiting_answer')
+  assert.equal(reconnected.envelope.sessionId, 's2')
+  assert.equal(sent.filter(item => item.type === 'host.bubble').length, 1)
+  const seqs = sent.map(item => item.envelope.seq).filter(seq => seq != null)
+  assert.deepEqual(seqs, [...new Set(seqs)].sort((a, b) => a - b))
 })
 
 test('bundle defaults allow environment switches to disable autoStart and the demo', async () => {

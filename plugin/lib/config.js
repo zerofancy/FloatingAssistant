@@ -7,6 +7,7 @@ export const REPOSITORY_DIR = resolve(PLUGIN_DIR, '..')
 
 const ENV_ALLOWLIST = new Set([
   'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE',
+  'LC_MESSAGES', 'LC_COLLATE', 'LC_MONETARY', 'LC_NUMERIC', 'LC_TIME',
   'TMPDIR', 'TEMP', 'TMP', 'DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR',
   'XDG_SESSION_TYPE', 'XDG_CURRENT_DESKTOP', 'DBUS_SESSION_BUS_ADDRESS',
   'SYSTEMROOT', 'COMSPEC', 'PATHEXT', 'APPDATA', 'LOCALAPPDATA',
@@ -17,7 +18,7 @@ const ENV_ALLOWLIST = new Set([
 export function desktopEnvironment(source = process.env) {
   const result = {}
   for (const [key, value] of Object.entries(source)) {
-    if (value !== undefined && (ENV_ALLOWLIST.has(key.toUpperCase()) || key.toUpperCase().startsWith('LC_'))) {
+    if (value !== undefined && ENV_ALLOWLIST.has(key.toUpperCase())) {
       result[key] = value
     }
   }
@@ -104,7 +105,9 @@ export function resolveDesktopLaunch(config = {}, env = process.env, runtime = p
     cwd,
     env: desktopEnvironment(env),
     autoStart: parseBoolean(config.autoStart ?? env.FLOATING_ASSISTANT_AUTO_START, true, 'autoStart'),
-    mockDemoOnReady: parseBoolean(config.mockDemoOnReady ?? env.FLOATING_ASSISTANT_MOCK_DEMO, true, 'mockDemoOnReady'),
+    mockDemoOnReady: parseBoolean(config.mockDemoOnReady ?? env.FLOATING_ASSISTANT_MOCK_DEMO, false, 'mockDemoOnReady'),
+    remindersEnabled: parseBoolean(config.remindersEnabled ?? env.FLOATING_ASSISTANT_REMINDERS_ENABLED, true, 'remindersEnabled'),
+    dnd: parseBoolean(config.dnd ?? env.FLOATING_ASSISTANT_DND, false, 'dnd'),
     readyTimeoutMs: positiveInteger(config.readyTimeoutMs ?? env.FLOATING_ASSISTANT_READY_TIMEOUT_MS, 20000, 'readyTimeoutMs', { minimum: 100 }),
     heartbeatIntervalMs: positiveInteger(config.heartbeatIntervalMs ?? env.FLOATING_ASSISTANT_HEARTBEAT_INTERVAL_MS, 10000, 'heartbeatIntervalMs', { minimum: 2 }),
     heartbeatTimeoutMs: positiveInteger(config.heartbeatTimeoutMs ?? env.FLOATING_ASSISTANT_HEARTBEAT_TIMEOUT_MS, 30000, 'heartbeatTimeoutMs', { minimum: 10 }),

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Floating Assistant",
-    "description": "Launches the Compose Desktop pet with handshake, heartbeat, bounded reconnects, safe cleanup, and simulated status bubbles. M1 does not read live DSH sessions."
+    "description": "Shows live DSH session status in the desktop pet and gently reminds you when a turn completes or needs your attention. Approve or answer in DSH; pet chat is not yet available."
   }
 }

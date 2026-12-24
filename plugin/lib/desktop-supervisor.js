@@ -37,7 +37,8 @@ export class DesktopSupervisor extends EventEmitter {
     this.logger = options.logger ?? console
     this.pluginVersion = options.pluginVersion ?? '0.1.0'
     this.dshVersion = options.dshVersion ?? 'unknown'
-    this.mockDemoOnReady = options.mockDemoOnReady ?? true
+    this.mockDemoOnReady = options.mockDemoOnReady ?? false
+    this.remindersEnabled = (options.remindersEnabled ?? true) && !options.dnd
     this.readyTimeoutMs = options.readyTimeoutMs ?? 20000
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 10000
     this.heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? 30000
@@ -52,11 +53,30 @@ export class DesktopSupervisor extends EventEmitter {
     this.retryTimer = null
     this.generation = 0
     this.sequence = -1
-    this.latestState = { status: 'idle', summary: 'M1 模拟：等待状态演示', activeSessionCount: 0, pendingAttention: false, simulation: 'm1' }
+    this.latestState = { status: 'idle', summary: '空闲', activeSessionCount: 0, pendingAttention: false }
+    this.latestSessionId = undefined
   }
 
   get activePid() {
     return this.current?.child.pid ?? null
+  }
+
+  updateState(sessionId, payload) {
+    if (this.mockDemoOnReady) return
+    if (sessionId === this.latestSessionId && Object.keys(payload).length === Object.keys(this.latestState).length
+      && Object.entries(payload).every(([key, value]) => this.latestState[key] === value)) return
+    this.latestState = payload
+    this.latestSessionId = sessionId
+    const record = this.current
+    if (record?.ready && !record.termination) {
+      this.#send(record, 'host.state.delta', payload, { sessionId, seq: ++this.sequence })
+    }
+  }
+
+  sendBubble(sessionId, payload) {
+    const record = this.current
+    if (!this.remindersEnabled || !record?.ready || record.termination) return false
+    return this.#send(record, 'host.bubble', payload, { sessionId, seq: ++this.sequence })
   }
 
   start() {
@@ -291,11 +311,12 @@ export class DesktopSupervisor extends EventEmitter {
         heartbeatIntervalMs: this.heartbeatIntervalMs,
         heartbeatTimeoutMs: this.heartbeatTimeoutMs,
       }, { requestId })
-      this.emit('ready', { pid: record.child.pid, generation: record.generation, capabilities: payload.capabilities })
       if (this.mockDemoOnReady) {
         this.latestState = { status: 'idle', summary: 'M1 模拟：等待状态演示', activeSessionCount: 0, pendingAttention: false, simulation: 'm1' }
+        this.latestSessionId = DEMO_SESSION_ID
       }
       this.#sendSnapshot(record)
+      this.emit('ready', { pid: record.child.pid, generation: record.generation, capabilities: payload.capabilities })
       if (this.mockDemoOnReady) {
         this.#startDemo(record)
       }
@@ -332,7 +353,7 @@ export class DesktopSupervisor extends EventEmitter {
 
   #sendSnapshot(record) {
     const seq = ++this.sequence
-    this.#send(record, 'host.state.snapshot', this.latestState, { sessionId: DEMO_SESSION_ID, seq })
+    this.#send(record, 'host.state.snapshot', this.latestState, { sessionId: this.latestSessionId, seq })
   }
 
   #startDemo(record) {
@@ -343,8 +364,8 @@ export class DesktopSupervisor extends EventEmitter {
         this.latestState = { ...state, activeSessionCount: state.status === 'idle' ? 0 : 1, pendingAttention: state.status === 'waiting_permission', simulation: 'm1' }
         const seq = ++this.sequence
         this.#send(record, 'host.state.delta', this.latestState, { sessionId: DEMO_SESSION_ID, seq })
-        if (bubble) this.#send(record, 'host.bubble', bubble, { sessionId: DEMO_SESSION_ID, seq })
-        this.emit('simulation', { status: step.status, bubble: Boolean(bubble), seq })
+        const sentBubble = Boolean(bubble) && this.sendBubble(DEMO_SESSION_ID, bubble)
+        this.emit('simulation', { status: step.status, bubble: sentBubble, seq })
       }, step.afterMs)
     }
   }
@@ -362,7 +383,7 @@ export class DesktopSupervisor extends EventEmitter {
     }
     if (record.writeQueue.length >= MAX_PENDING_WRITES) {
       this.logger.error?.('[FloatingAssistant] Desktop write queue is full; restarting instead of buffering without bounds')
-      this.#restart(record)
+      if (type !== 'host.shutdown') this.#restart(record)
       return false
     }
     record.writeQueue.push(line)

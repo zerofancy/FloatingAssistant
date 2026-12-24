@@ -158,7 +158,7 @@ fun main(args: Array<String>) = application {
         val manager = GlobalHotkeyManager(diagnostics.displayServer) {
             SwingUtilities.invokeLater {
                 disableClickThroughNow()
-                inspectorOpen = !inspectorOpen
+                if (!ipcStdioMode) inspectorOpen = !inspectorOpen
             }
         }
         val res = manager.register()
@@ -261,16 +261,18 @@ fun main(args: Array<String>) = application {
         tooltip = "FloatingAssistant (${controlState.hostStatusSummary})",
         onAction = {
             disableClickThroughNow()
-            chatOpen = !chatOpen
+            if (!ipcStdioMode) chatOpen = !chatOpen
         },
         menu = {
-            Item(if (chatOpen) "收起聊天" else "展开聊天") {
-                disableClickThroughNow()
-                chatOpen = !chatOpen
-            }
-            Item(if (inspectorOpen) "关闭实验面板" else "打开实验面板") {
-                disableClickThroughNow()
-                inspectorOpen = !inspectorOpen
+            if (!ipcStdioMode) {
+                Item(if (chatOpen) "收起聊天" else "展开聊天") {
+                    disableClickThroughNow()
+                    chatOpen = !chatOpen
+                }
+                Item(if (inspectorOpen) "关闭实验面板" else "打开实验面板") {
+                    disableClickThroughNow()
+                    inspectorOpen = !inspectorOpen
+                }
             }
             Item(if (controlState.remindersMuted) "恢复气泡提醒" else "暂停气泡提醒（免打扰）") {
                 controlState = controlState.copy(remindersMuted = !controlState.remindersMuted)
@@ -340,10 +342,11 @@ fun main(args: Array<String>) = application {
                     petSpriteH = petSpriteH,
                     loadedPet = loadedPet,
                     controlState = controlState,
+                    localDemoControls = !ipcStdioMode,
                     chatOpen = chatOpen,
                     inspectorOpen = inspectorOpen,
                     bubbleController = sharedBubbleController,
-                    onUpdateControlState = { controlState = it },
+                    onUpdateControlState = { update -> controlState = update(controlState) },
                     onPetMoved = { petBoundsVersion++ },
                     onToggleChat = { chatOpen = !chatOpen },
                     onToggleInspector = { inspectorOpen = !inspectorOpen },
@@ -639,10 +642,11 @@ private fun PetSpriteWindowContent(
     petSpriteH: Int,
     loadedPet: com.floatingassistant.desktop.assets.LoadedCodexPet,
     controlState: SpikeControlState,
+    localDemoControls: Boolean,
     chatOpen: Boolean,
     inspectorOpen: Boolean,
     bubbleController: IBubbleController,
-    onUpdateControlState: (SpikeControlState) -> Unit,
+    onUpdateControlState: ((SpikeControlState) -> SpikeControlState) -> Unit,
     onPetMoved: () -> Unit,
     onToggleChat: () -> Unit,
     onToggleInspector: () -> Unit,
@@ -687,28 +691,30 @@ private fun PetSpriteWindowContent(
     fun showPetContextMenu() {
         SwingUtilities.invokeLater {
             val menu = JPopupMenu()
-            menu.add(JMenuItem(if (chatOpen) "收起聊天" else "展开聊天").apply {
-                addActionListener { onToggleChat() }
-            })
-            menu.add(JMenuItem(if (inspectorOpen) "关闭实验面板" else "打开实验面板").apply {
-                addActionListener { onToggleInspector() }
-            })
+            if (localDemoControls) {
+                menu.add(JMenuItem(if (chatOpen) "收起聊天" else "展开聊天").apply {
+                    addActionListener { onToggleChat() }
+                })
+                menu.add(JMenuItem(if (inspectorOpen) "关闭实验面板" else "打开实验面板").apply {
+                    addActionListener { onToggleInspector() }
+                })
+            }
             menu.add(JMenuItem(if (controlState.remindersMuted) "恢复气泡提醒" else "暂停气泡提醒（免打扰）").apply {
                 addActionListener {
-                    onUpdateControlState(controlState.copy(remindersMuted = !controlState.remindersMuted))
+                    onUpdateControlState { it.copy(remindersMuted = !it.remindersMuted) }
                 }
             })
             menu.addSeparator()
 
-            val stateSubMenu = JMenu("切换动画状态")
-            PetAnimationState.entries.forEach { st ->
-                stateSubMenu.add(JMenuItem(st.displayLabel).apply {
-                    addActionListener {
-                        onUpdateControlState(controlState.copy(petState = st))
-                    }
-                })
+            if (localDemoControls) {
+                val stateSubMenu = JMenu("切换动画状态")
+                PetAnimationState.entries.forEach { st ->
+                    stateSubMenu.add(JMenuItem(st.displayLabel).apply {
+                        addActionListener { onUpdateControlState { it.copy(petState = st) } }
+                    })
+                }
+                menu.add(stateSubMenu)
             }
-            menu.add(stateSubMenu)
             menu.add(JMenuItem("恢复默认位置").apply {
                 addActionListener { onResetPosition() }
             })
@@ -784,11 +790,7 @@ private fun PetSpriteWindowContent(
                     onDragEnd = {
                         isDragging = false
                         petWindowState.position = WindowPosition(window.x.dp, window.y.dp)
-                        onUpdateControlState(
-                            controlState.copy(
-                                windowScreenInfo = PlatformDetector.describeWindowScreen(window),
-                            )
-                        )
+                        onUpdateControlState { it.copy(windowScreenInfo = PlatformDetector.describeWindowScreen(window)) }
                         onPetMoved()
                     },
                     onDragCancel = {
@@ -800,17 +802,19 @@ private fun PetSpriteWindowContent(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = {
-                    scope.launch {
+                    if (localDemoControls) scope.launch {
                         val prev = controlState.petState
-                        onUpdateControlState(controlState.copy(petState = PetAnimationState.JUMPING))
+                        onUpdateControlState { it.copy(petState = PetAnimationState.JUMPING) }
                         bubbleController.show("戳到我啦！(右键打开菜单 / 双击聊天)", BubbleTone.INFO, durationMs = 2200L)
                         delay(900L)
-                        if (controlState.petState == PetAnimationState.JUMPING) {
-                            onUpdateControlState(controlState.copy(petState = if (prev == PetAnimationState.JUMPING) PetAnimationState.IDLE else prev))
+                        onUpdateControlState {
+                            if (it.petState != PetAnimationState.JUMPING) it else {
+                                it.copy(petState = if (prev == PetAnimationState.JUMPING) PetAnimationState.IDLE else prev)
+                            }
                         }
                     }
                 },
-                onDoubleClick = onToggleChat,
+                onDoubleClick = onToggleChat.takeIf { localDemoControls },
             ),
     ) {
         CodexPetSprite(

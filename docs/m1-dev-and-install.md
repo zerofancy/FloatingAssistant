@@ -41,7 +41,7 @@ npm pack ./plugin --dry-run --json
 
 若只需要独立 UI，不使用 `--ipc=stdio`。宿主进程关闭 stdin 或发送 `host.shutdown` 时桌宠必须退出。要接入自己的 DSH，请在 **Plugins → Add plugin** 选择本仓库 `plugin/`；这会影响所选 profile 的全部会话，不属于隔离验收。
 
-首次启动默认执行一次 M1 演示 `idle → thinking → tool_running → waiting_permission → completed → idle`，包括两条**模拟**气泡。权限文案明确“无需处理、不会触发审批”，不读取或批准真实审批；M1 也不读取真实 DSH 会话，聊天输入会明确返回 M3 尚未实现。验证后可在启动 DSH 前设置 `FLOATING_ASSISTANT_MOCK_DEMO=false`，或在 profile 的插件配置覆盖中设置 `mockDemoOnReady: false`。bundle 自带 patch 不固定这两个布尔值，因此环境开关有效，显式的 profile 配置仍优先。
+> M2 起默认显示真实会话。要复现下文的 M1 演示，请在启动 DSH 前显式设 `FLOATING_ASSISTANT_MOCK_DEMO=true`，或设插件 `mockDemoOnReady: true`（配置优先）。M1 演示为 `idle → thinking → tool_running → waiting_permission → completed → idle`，包括两条**模拟**气泡，不读取或批准真实审批。聊天输入仍返回 M3 尚未实现。
 
 ## 3. 隔离 Web profile 验收
 

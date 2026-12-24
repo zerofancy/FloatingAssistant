@@ -2,7 +2,7 @@
   "name": "@local/floating-assistant",
   "version": "0.1.0",
   "private": true,
-  "description": "Compose Desktop pet lifecycle and M1 simulated status demonstrations for DeepSeek Harness",
+  "description": "Compose Desktop pet with live session status and quiet reminders for DeepSeek Harness",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -23,7 +23,7 @@
   },
   "scripts": {
     "sync:protocol": "node scripts/sync-protocol.mjs",
-    "test": "node --test test/metadata.test.mjs test/supervisor.test.mjs",
+    "test": "node --test test/metadata.test.mjs test/supervisor.test.mjs test/session-state.test.mjs",
     "test:desktop": "node --test --test-concurrency=1 test/jar-lifecycle.test.mjs"
   },
   "dsh": {
