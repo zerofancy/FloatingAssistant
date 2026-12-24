@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 const pluginDir = dirname(dirname(fileURLToPath(import.meta.url)))
 const read = path => readFileSync(join(pluginDir, path), 'utf8')
 
-test('bundle manifest, locales and original icon describe M2', () => {
+test('bundle manifest, locales and original icon describe live status and dedicated chat', () => {
   const manifest = JSON.parse(read('package.json'))
   assert.equal(manifest.type, 'module')
   assert.equal(manifest.engines.dsh, '^0.3.0-rc.5')
@@ -24,6 +24,8 @@ test('bundle manifest, locales and original icon describe M2', () => {
   assert.ok(zh.meta.title && zh.meta.description)
   assert.match(en.meta.description, /live DSH session status/)
   assert.match(zh.meta.description, /真实 DSH 会话状态/)
+  assert.match(en.meta.description, /dedicated session/)
+  assert.match(zh.meta.description, /专属会话/)
   const icon = read('icon.svg')
   assert.match(icon, /<svg width="36" height="36" viewBox="0 0 36 36"/)
   assert.doesNotMatch(icon, /<(?:script|style|image|foreignObject)\b/)

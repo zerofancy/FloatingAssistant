@@ -1,10 +1,10 @@
 # FloatingAssistant
 
-> **WIP (Work in Progress)** — 已完成 M0 桌面端与 M1 Host 生命周期；M2 已接入真实会话状态和提醒，Windows / Linux 实机验收仍待完成，M3 聊天未开放。
+> **WIP (Work in Progress)** — 已实现 M0–M3：桌面浮窗、真实 DSH 会话状态与提醒、桌宠专属会话聊天。Windows / Linux 实机验收仍待完成。
 
 跨平台 **DeepSeek Harness (DSH)** 桌宠应用，采用 **Compose Desktop（Kotlin/JVM）独立透明悬浮窗 + DSH Host 插件（Node.js/ESM）** 架构，目标支持 Windows、Linux 和 macOS。
 
-## 当前进度（M0–M2）
+## 当前进度（M0–M3）
 
 - [x] Compose Desktop 透明、无边框、置顶桌宠悬浮窗（默认支持全屏上方 / 全桌面空间）
 - [x] 独立桌宠窗 / 按需气泡窗 / 独立面板窗（展开或关闭面板时桌宠不跳动，面板自动避让桌宠与屏幕边缘）
@@ -16,7 +16,7 @@
 - [x] M1 隔离验收：安装、启用/禁用、卸载、双语文档与图标资源、真实 Uber-JAR 联调和测试说明
 - [x] M2 实现与 macOS 隔离验收：多会话真实状态、完成/审批/提问提醒、免打扰及重连快照
 - [ ] M2 Windows / Linux 实机验收
-- [ ] M3：浮窗专属会话聊天与流式输出
+- [x] M3：浮窗专属会话聊天、流式输出、精准停止与历史恢复
 
 详见 [ROADMAP.md](ROADMAP.md) 与 [docs/](docs/)：
 - [M0 DSH 0.3.0-rc.5 能力核查清单](docs/m0-dsh-capability-inventory.md)
@@ -25,8 +25,11 @@
 - [M1 开发构建与隔离安装](docs/m1-dev-and-install.md)
 - [M1 实现与验收记录](docs/m1-verification.md)
 - [M2 实现与验收记录](docs/m2-verification.md)
+- [M3 实现与验收记录](docs/m3-verification.md)
 
-在 DSH 中启用 [Host 插件](plugin/README.md)后，桌宠默认显示真实状态。审批和提问须回 DSH 处理，桌宠不会代操作。可通过桌宠菜单在本次运行中暂停气泡；如需跨重启静音，在 Host 配置中设 `dnd: true` / `remindersEnabled: false`。免打扰不影响状态显示。M1 演示仅在显式开启 `mockDemoOnReady` 时运行。
+在 DSH 中启用 [Host 插件](plugin/README.md)后，桌宠默认显示真实状态，双击桌宠或从菜单选择「展开聊天」，即可在独立的「桌宠对话」中向 DSH 提问。回复支持流式显示、Markdown 和代码块；重新连接后可查看最近历史，不需在桌宠中配置模型或 API Key。「停止」不会取消其他工作台会话。
+
+审批和提问须回 DSH 处理，桌宠不会代操作。可通过桌宠菜单在本次运行中暂停气泡；如需跨重启静音，在 Host 配置中设 `dnd: true` / `remindersEnabled: false`。免打扰不影响状态显示。M1 演示仅在显式开启 `mockDemoOnReady` 时运行，演示模式不开放真实聊天。
 
 ## 独立运行（M0 演示，不连接 DSH）
 

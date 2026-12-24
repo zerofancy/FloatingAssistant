@@ -1,8 +1,10 @@
 # Floating Assistant DSH Host plugin
 
-This Host-only ESM bundle owns one Compose Desktop process and shows live DSH session status. It sends non-modal reminders for completed turns, approval requests, and user questions. Reminders can open the DSH main window where supported; the plugin never approves, answers, or provides the M3 pet chat workflow.
+This Host-only ESM bundle owns one Compose Desktop process, shows live DSH session status, and streams replies from a dedicated pet chat session. It sends non-modal reminders for completed turns, approval requests, and user questions. Reminders can open the DSH main window where supported; the plugin never approves or answers on your behalf.
 
 The desktop child receives a minimal environment allowlist rather than DSH provider credentials. Desktop logs remain on stderr. The bundled `protocol/v1/codec.mjs` is synchronized from the repository protocol source and checked by tests.
+
+The first handshake creates **桌宠对话** independently of the selected workbench conversation. It stores only that session ID in the profile's DSH JSON storage; history and prompt receipts remain in the DSH session log. The desktop displays a bounded recent window, not an export of the full log. Closing the panel or restarting the desktop child does not stop the session. **Stop** only targets the active pet turn; clicking **Retry** sends a new turn, while retransmitting the same client message ID does not. There is no additional provider or API-key setup for the plugin.
 
 ## Development setup
 

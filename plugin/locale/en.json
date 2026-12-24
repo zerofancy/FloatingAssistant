@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Floating Assistant",
-    "description": "Shows live DSH session status in the desktop pet and gently reminds you when a turn completes or needs your attention. Approve or answer in DSH; pet chat is not yet available."
+    "description": "Shows live DSH session status, gently reminds you when a turn completes or needs attention, and offers streaming chat in a dedicated session. Approve or answer in DSH."
   }
 }

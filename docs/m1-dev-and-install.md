@@ -1,12 +1,15 @@
 # M1 开发构建与隔离安装
 
-> 基线：DSH `0.3.0-rc.5`，Compose Desktop / JVM 21，Node.js ESM。插件运行不需要安装 npm 依赖。
+> 基线：DSH `0.3.0-rc.5`，Compose Desktop / JVM 21，Node.js ESM。M1 本身没有 npm 运行依赖；M2 的会话投影需要固定版本的 Zod。
 
 ## 1. 构建与测试
 
 在仓库根目录执行：
 
 ```bash
+# 每次首次检出或依赖发生变化后，在本地链接安装/重载前准备依赖。
+pnpm --dir plugin install --frozen-lockfile --ignore-scripts
+
 # 只在桌面源码变更后重新打包；严禁插件通过 `gradlew run` 建立 stdio 协议。
 cd apps/desktop
 ./gradlew test packageUberJarForCurrentOS
@@ -72,7 +75,7 @@ dsh-m1 --profile floating-assistant-m1-web-test \
 4. **卸载**：先禁用并确认 PID 退出。插件管理器的卸载将 bundle 从 profile 启动列表移除并删除其条目；测试后还可执行 `dsh-m1 plugin --profile floating-assistant-m1-web-test remove @local/floating-assistant` 清除本地依赖记录。重新打开管理页确认条目已移除。
 5. **隔离确认**：不要修改 `desktop` profile 的 `package.json` 或 `cordis.patch.yml`。原始 `--dump-config` 可能包含全局层的敏感配置，不要直接贴到日志、工单或提交中。
 
-本地目录以 `link:` 安装，改动文件后通过插件管理器禁用/启用重载；重复 `add` 并不会刷新运行中的插件，出现 `already-installed` 不等于已验证新代码。缺失命令/JAR 会形成插件启动诊断，管理页显示 Problem 而不阻塞其他 DSH 插件；具体路径在启动终端的 Host 输出中。重连日志包含 exit code/signal、尝试次数和延迟，预算耗尽后修复运行时并重新启用以重置预算。
+本地目录以 `link:` 安装，**profile 的 add 不会替源码目录安装它声明的依赖**，所以先执行上面的 `pnpm --dir plugin install ...`。插件使用普通的 Node 包导入，不依赖 `DSH_INSTALL_DIR`；后者在 shell 工具中存在并不保证 Desktop Host 进程也提供。`pnpm-lock.yaml` 固定依赖，`node_modules/` 不提交。源码改动后通过插件管理器禁用/启用重载；依赖变化先安装再重载。重复 `add` 不会刷新运行中的插件，出现 `already-installed` 不等于已验证新代码。缺失命令/JAR 或包解析失败会形成插件启动诊断，管理页显示 Problem 而不阻塞其他 DSH 插件；具体路径在启动终端的 Host 输出中。重连日志包含 exit code/signal、尝试次数和延迟，预算耗尽后修复运行时并重新启用以重置预算。
 
 ## 4. 验收边界
 

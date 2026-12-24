@@ -79,6 +79,12 @@ export class DesktopSupervisor extends EventEmitter {
     return this.#send(record, 'host.bubble', payload, { sessionId, seq: ++this.sequence })
   }
 
+  sendChat(type, payload, options, generation) {
+    const record = this.current
+    if (!record?.ready || record.termination || (generation !== undefined && generation !== record.generation)) return false
+    return this.#send(record, type, payload, options)
+  }
+
   start() {
     if (this.active || this.current) return
     this.active = true
@@ -338,12 +344,16 @@ export class DesktopSupervisor extends EventEmitter {
       this.emit('openDsh', { reason: payload.reason, sessionId: envelope.sessionId })
       return
     }
-    if (type === 'desktop.chat.sync') {
-      this.#send(record, 'host.chat.history', { sessionId: null, streaming: false, activeRequestId: null, messages: [] }, { requestId })
-      return
-    }
-    if (type === 'desktop.chat.send' || type === 'desktop.chat.cancel') {
-      this.#send(record, 'host.chat.error', { code: 'M3_NOT_IMPLEMENTED', message: 'Pet chat is scheduled for M3', retryable: false }, { requestId })
+    if (type === 'desktop.chat.sync' || type === 'desktop.chat.send' || type === 'desktop.chat.cancel') {
+      if (!record.ready || record.termination) {
+        this.#protocolError(record, 'NOT_READY', 'Desktop must complete the ready handshake first')
+      } else if (this.listenerCount('chat')) {
+        this.emit('chat', envelope, record.generation)
+      } else if (type === 'desktop.chat.sync') {
+        this.#send(record, 'host.chat.history', { sessionId: null, streaming: false, activeRequestId: null, messages: [] }, { requestId })
+      } else {
+        this.#send(record, 'host.chat.error', { code: 'CHAT_DISABLED', message: 'Pet chat is disabled in demo mode', retryable: false }, { requestId })
+      }
       return
     }
     this.#protocolError(record, 'UNEXPECTED_MESSAGE_TYPE', `Desktop must not send ${type}`)
