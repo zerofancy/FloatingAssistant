@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Floating Assistant",
+    "description": "Launches the Compose Desktop pet with handshake, heartbeat, bounded reconnects, safe cleanup, and simulated status bubbles. M1 does not read live DSH sessions."
+  }
+}

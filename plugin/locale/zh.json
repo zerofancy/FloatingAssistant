@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DSH 悬浮桌宠",
+    "description": "启动 Compose Desktop 桌宠，提供握手、心跳、有限重连、安全退出和模拟状态气泡演示；M1 暂不读取真实 DSH 会话。"
+  }
+}

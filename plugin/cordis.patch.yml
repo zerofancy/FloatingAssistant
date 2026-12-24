@@ -1,0 +1,7 @@
+- insert:
+    - id: floating-assistant
+      name: '@local/floating-assistant'
+      config:
+        maxRestarts: 3
+        heartbeatIntervalMs: 10000
+        heartbeatTimeoutMs: 30000

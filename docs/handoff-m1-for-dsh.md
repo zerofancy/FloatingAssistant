@@ -1,7 +1,7 @@
 # Handoff to DSH：继续完成 M1（DSH Host 插件骨架与端到端联调）
 
 > 更新日期：2026-12-24  
-> 仓库：`/Users/bytedance/PrivateProject/FloatingAssistant`（GitHub: `https://github.com/zerofancy/FloatingAssistant`，分支 `main`）  
+> 仓库：`FloatingAssistant`（GitHub: `https://github.com/zerofancy/FloatingAssistant`，分支 `main`）  
 > 目标 DSH 基线：`0.3.0-rc.5`
 
 ## 1. 已完成基线（可直接复用）
@@ -25,14 +25,14 @@
 > **注意**：严禁让 Host 插件直接拉起 `./gradlew run` 作为 stdio 子进程（Gradle 构建输出会污染 `stdout` 协议流）。开发期请使用已构建的 Uber-JAR（或 `createDistributable` 产物）。
 
 ```bash
-# 重新打包桌面端 Uber-JAR（仅在修改 apps/desktop 代码后需要）
-cd /Users/bytedance/PrivateProject/FloatingAssistant/apps/desktop
-JAVA_HOME=/Users/bytedance/Library/Java/JavaVirtualMachines/ms-21.0.12.1/Contents/Home ./gradlew packageUberJarForCurrentOS
+# 重新打包桌面端 Uber-JAR（仅在修改 apps/desktop 代码后需要，需 JDK 21）
+cd apps/desktop
+./gradlew packageUberJarForCurrentOS
 
 # 已验证的 --ipc=stdio 启动命令（Node ↔ Kotlin 握手与 host.shutdown 退出已实测 EXIT code 0）
-/Users/bytedance/Library/Java/JavaVirtualMachines/ms-21.0.12.1/Contents/Home/bin/java \
+"${JAVA_HOME:+$JAVA_HOME/bin/}java" \
   -Dapple.awt.UIElement=true \
-  -jar /Users/bytedance/PrivateProject/FloatingAssistant/apps/desktop/build/compose/jars/FloatingAssistant-macos-arm64-1.0.0.jar \
+  -jar apps/desktop/build/compose/jars/FloatingAssistant-macos-arm64-1.0.0.jar \
   --ipc=stdio
 ```
 
