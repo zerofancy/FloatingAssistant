@@ -55,10 +55,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -87,12 +89,19 @@ fun FloatingChatPanel(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var inputText by remember { mutableStateOf("") }
+    var inputValue by remember { mutableStateOf(TextFieldValue("")) }
     val messageScrollState = rememberScrollState()
     val inputScrollState = rememberScrollState()
     var elapsedSec by remember { mutableLongStateOf(0L) }
     var forceScrollToBottomTick by remember { mutableIntStateOf(0) }
     var prevMessageCount by remember { mutableIntStateOf(0) }
+
+    // Keep multi-line input scrolled to bottom when user inserts newlines
+    LaunchedEffect(inputScrollState.maxValue) {
+        if (inputScrollState.maxValue > 0) {
+            inputScrollState.scrollTo(inputScrollState.maxValue)
+        }
+    }
 
     // Continuous feedback ticker while sending / streaming
     LaunchedEffect(chatState.isBusy, chatState.streamingStartedAtMs) {
@@ -127,11 +136,22 @@ fun FloatingChatPanel(
     }
 
     fun trySend() {
-        val trimmed = inputText.trim()
+        val trimmed = inputValue.text.trim()
         if (trimmed.isEmpty() || chatState.isBusy || chatState.phase == ChatPhase.OFFLINE) return
-        inputText = ""
+        inputValue = TextFieldValue("")
         forceScrollToBottomTick++
         onSendPrompt(trimmed)
+    }
+
+    fun insertNewlineAtCursor() {
+        val text = inputValue.text
+        val start = inputValue.selection.min.coerceIn(0, text.length)
+        val end = inputValue.selection.max.coerceIn(0, text.length)
+        val updated = text.substring(0, start) + "\n" + text.substring(end)
+        inputValue = TextFieldValue(
+            text = updated,
+            selection = TextRange(start + 1),
+        )
     }
 
     val statusDotColor = when (chatState.phase) {
@@ -323,7 +343,7 @@ fun FloatingChatPanel(
                             .padding(horizontal = 10.dp, vertical = 8.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                        if (inputText.isEmpty()) {
+                        if (inputValue.text.isEmpty()) {
                             Text(
                                 text = if (chatState.phase == ChatPhase.OFFLINE) {
                                     "等待连接 DSH..."
@@ -336,8 +356,8 @@ fun FloatingChatPanel(
                             )
                         }
                         BasicTextField(
-                            value = inputText,
-                            onValueChange = { inputText = it },
+                            value = inputValue,
+                            onValueChange = { inputValue = it },
                             enabled = chatState.phase != ChatPhase.OFFLINE,
                             textStyle = TextStyle(
                                 color = Color(0xFFF8FAFC),
@@ -351,9 +371,17 @@ fun FloatingChatPanel(
                                 .fillMaxWidth()
                                 .semantics { contentDescription = "聊天输入框" }
                                 .onPreviewKeyEvent { ev ->
-                                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.Enter && !ev.isShiftPressed) {
-                                        trySend()
-                                        true
+                                    val isEnter = ev.key == Key.Enter || ev.key == Key.NumPadEnter
+                                    if (ev.type == KeyEventType.KeyDown && isEnter) {
+                                        // Let active IME composition consume Enter first
+                                        if (inputValue.composition != null) return@onPreviewKeyEvent false
+                                        if (ev.isShiftPressed) {
+                                            insertNewlineAtCursor()
+                                            true
+                                        } else {
+                                            trySend()
+                                            true
+                                        }
                                     } else {
                                         false
                                     }
@@ -378,7 +406,7 @@ fun FloatingChatPanel(
                 } else {
                     Button(
                         onClick = { trySend() },
-                        enabled = inputText.isNotBlank() && chatState.phase != ChatPhase.OFFLINE,
+                        enabled = inputValue.text.isNotBlank() && chatState.phase != ChatPhase.OFFLINE,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
                     ) {
