@@ -11,8 +11,9 @@
 pnpm --dir plugin install --frozen-lockfile --ignore-scripts
 
 # 只在桌面源码变更后重新打包；严禁插件通过 `gradlew run` 建立 stdio 协议。
+# 推荐打包 4 平台通用 Universal Uber-JAR（macOS arm64/x64、Windows x64、Linux x64）：
 cd apps/desktop
-./gradlew test packageUberJarForCurrentOS
+./gradlew test packageUniversalUberJar
 cd ../..
 
 # 双端共享协议样例、bundle 元数据、进程监督器单元测试。
@@ -38,7 +39,7 @@ npm pack ./plugin --dry-run --json
 ```bash
 "${FLOATING_ASSISTANT_JAVA:-${JAVA_HOME:+$JAVA_HOME/bin/}java}" \
   -Dapple.awt.UIElement=true \
-  -jar apps/desktop/build/compose/jars/FloatingAssistant-macos-arm64-1.0.0.jar \
+  -jar apps/desktop/build/compose/jars/FloatingAssistant-universal-1.0.0.jar \
   --ipc=stdio
 ```
 

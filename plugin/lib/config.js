@@ -57,10 +57,17 @@ function parseArgs(value, name) {
 }
 
 function defaultJarPath(platform, arch) {
+  const bundledUniversal = join(PLUGIN_DIR, 'desktop', 'FloatingAssistant-universal-1.0.0.jar')
+  if (existsSync(bundledUniversal)) return bundledUniversal
+
+  const devUniversal = join(REPOSITORY_DIR, 'apps/desktop/build/compose/jars', 'FloatingAssistant-universal-1.0.0.jar')
+  if (existsSync(devUniversal)) return devUniversal
+
   const os = { darwin: 'macos', win32: 'windows', linux: 'linux' }[platform]
-  if (!os) return undefined
+  if (!os) return devUniversal
   const cpu = arch === 'arm64' ? 'arm64' : 'x64'
-  return join(REPOSITORY_DIR, 'apps/desktop/build/compose/jars', `FloatingAssistant-${os}-${cpu}-1.0.0.jar`)
+  const platformJar = join(REPOSITORY_DIR, 'apps/desktop/build/compose/jars', `FloatingAssistant-${os}-${cpu}-1.0.0.jar`)
+  return existsSync(platformJar) ? platformJar : devUniversal
 }
 
 function pathIfExists(value) {
