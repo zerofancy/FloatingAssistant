@@ -1,0 +1,749 @@
+package com.floatingassistant.desktop
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toPainter
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Tray
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberTrayState
+import androidx.compose.ui.window.rememberWindowState
+import com.floatingassistant.desktop.assets.CodexPetLoader
+import com.floatingassistant.desktop.assets.CodexPetSprite
+import com.floatingassistant.desktop.assets.CodexSpriteSpec
+import com.floatingassistant.desktop.assets.PetAnimationState
+import com.floatingassistant.desktop.platform.GlobalHotkeyManager
+import com.floatingassistant.desktop.platform.PlatformDetector
+import com.floatingassistant.desktop.platform.PlatformWindowAdapter
+import com.floatingassistant.desktop.ui.BubbleStack
+import com.floatingassistant.desktop.ui.BubbleTone
+import com.floatingassistant.desktop.ui.DefaultBubbleController
+import com.floatingassistant.desktop.ui.FloatingChatPanel
+import com.floatingassistant.desktop.ui.IBubbleController
+import com.floatingassistant.desktop.ui.LocalBubbleController
+import com.floatingassistant.desktop.ui.PanelPlacement
+import com.floatingassistant.desktop.ui.SpikeControlPanel
+import com.floatingassistant.desktop.ui.SpikeControlState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.awt.GraphicsEnvironment
+import java.awt.MouseInfo
+import java.awt.Rectangle
+import java.awt.RenderingHints
+import java.awt.Toolkit
+import java.awt.image.BufferedImage
+import javax.swing.JFileChooser
+import javax.swing.JMenu
+import javax.swing.JMenuItem
+import javax.swing.JPopupMenu
+import javax.swing.SwingUtilities
+
+private const val PET_WINDOW_TITLE = "FloatingAssistant-Pet"
+private const val BUBBLE_WINDOW_TITLE = "FloatingAssistant-Bubble"
+private const val PANEL_WINDOW_TITLE = "FloatingAssistant-Panel"
+
+fun main() = application {
+    val appScope = rememberCoroutineScope()
+    val sharedBubbleController = remember(appScope) { DefaultBubbleController(appScope) }
+    val diagnostics = remember { PlatformDetector.collectDiagnostics() }
+    val adapter = remember { PlatformWindowAdapter.create(diagnostics.os, diagnostics.displayServer) }
+    val trayState = rememberTrayState()
+    val trayPainter = remember { createTrayIconImage().toPainter() }
+
+    var loadedPet by remember { mutableStateOf(CodexPetLoader.loadBuiltin()) }
+    var discoveredPacks by remember { mutableStateOf(CodexPetLoader.discoverPetPacks()) }
+    var chatOpen by remember { mutableStateOf(false) }
+    var inspectorOpen by remember { mutableStateOf(false) }
+    var controlState by remember { mutableStateOf(SpikeControlState(aboveFullscreen = true)) }
+
+    // Pet window tightly hugs the pet sprite with zero extra transparent hit area
+    val petSpriteW = (132 * controlState.petScale).toInt()
+    val petSpriteH = (144 * controlState.petScale).toInt()
+    val petWinW = petSpriteW
+    val petWinH = petSpriteH
+
+    val defaultPetPos = remember {
+        val bounds = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
+        WindowPosition(
+            x = (bounds.x + bounds.width - petWinW - 24).coerceAtLeast(40).dp,
+            y = (bounds.y + bounds.height - petWinH - 24).coerceAtLeast(40).dp,
+        )
+    }
+
+    val petWindowState = rememberWindowState(
+        position = defaultPetPos,
+        size = DpSize(petWinW.dp, petWinH.dp),
+    )
+
+    var petAwtWindowRef by remember { mutableStateOf<java.awt.Window?>(null) }
+    var panelAwtWindowRef by remember { mutableStateOf<java.awt.Window?>(null) }
+    var petBoundsVersion by remember { mutableIntStateOf(0) }
+
+    // Keep bottom-center anchor stable when petScale changes
+    var lastPetWinW by remember { mutableIntStateOf(petWinW) }
+    var lastPetWinH by remember { mutableIntStateOf(petWinH) }
+    LaunchedEffect(petWinW, petWinH) {
+        if (petWinW != lastPetWinW || petWinH != lastPetWinH) {
+            val win = petAwtWindowRef
+            if (win != null) {
+                val dx = (lastPetWinW - petWinW) / 2
+                val dy = lastPetWinH - petWinH
+                val newX = win.x + dx
+                val newY = win.y + dy
+                petWindowState.position = WindowPosition(newX.dp, newY.dp)
+                win.setLocation(newX, newY)
+            }
+            petWindowState.size = DpSize(petWinW.dp, petWinH.dp)
+            lastPetWinW = petWinW
+            lastPetWinH = petWinH
+            petBoundsVersion++
+        }
+    }
+
+    fun disableClickThroughNow() {
+        controlState = controlState.copy(clickThrough = false)
+        petAwtWindowRef?.let { win ->
+            val res = adapter.applyClickThrough(win, false)
+            controlState = controlState.copy(lastAdapterLog = res.message)
+        }
+    }
+
+    fun resetPetPosition() {
+        petWindowState.position = defaultPetPos
+        petAwtWindowRef?.setLocation(defaultPetPos.x.value.toInt(), defaultPetPos.y.value.toInt())
+        petBoundsVersion++
+        sharedBubbleController.show("已恢复默认位置", BubbleTone.INFO)
+    }
+
+    // Register global hotkey (`Ctrl+Shift+P`) with graceful fallback
+    DisposableEffect(Unit) {
+        val manager = GlobalHotkeyManager(diagnostics.displayServer) {
+            SwingUtilities.invokeLater {
+                disableClickThroughNow()
+                inspectorOpen = !inspectorOpen
+            }
+        }
+        val res = manager.register()
+        controlState = controlState.copy(hotkeyStatus = "${res.level.label}: ${res.message}")
+        System.err.println("[FloatingAssistant][M0] Hotkey init: ${res.message}")
+        onDispose { manager.unregister() }
+    }
+
+    // System Tray menu
+    Tray(
+        state = trayState,
+        icon = trayPainter,
+        tooltip = "FloatingAssistant DSH 桌宠 (M0)",
+        onAction = {
+            disableClickThroughNow()
+            chatOpen = !chatOpen
+        },
+        menu = {
+            Item(if (chatOpen) "收起聊天" else "展开聊天") {
+                disableClickThroughNow()
+                chatOpen = !chatOpen
+            }
+            Item(if (inspectorOpen) "关闭 M0 实验面板" else "打开 M0 实验面板") {
+                disableClickThroughNow()
+                inspectorOpen = !inspectorOpen
+            }
+            Item("强制关闭鼠标点穿") {
+                disableClickThroughNow()
+            }
+            Separator()
+            Item("发送测试系统通知") {
+                val res = adapter.sendSystemNotification("FloatingAssistant", "这是一条 M0 系统通知测试")
+                controlState = controlState.copy(lastAdapterLog = res.message)
+            }
+            Item("恢复默认位置") {
+                resetPetPosition()
+            }
+            Item("唤起 DSH 主窗") {
+                val res = adapter.openDshMainWindow()
+                controlState = controlState.copy(lastAdapterLog = res.message)
+            }
+            Separator()
+            Item("退出 FloatingAssistant") {
+                exitApplication()
+            }
+        },
+    )
+
+    // ==================== 1. Independent Pet Window (Fixed Position, Never Jumps) ====================
+    Window(
+        onCloseRequest = ::exitApplication,
+        state = petWindowState,
+        title = PET_WINDOW_TITLE,
+        transparent = true,
+        undecorated = true,
+        resizable = false,
+        alwaysOnTop = controlState.alwaysOnTop,
+    ) {
+        petAwtWindowRef = window
+
+        // Apply initial platform hints (including default-ON Above Fullscreen / All Spaces)
+        LaunchedEffect(window) {
+            delay(80L) // Ensure NSWindow / HWND is realized before native lookup
+            adapter.applyToolWindow(window, true)
+            val fsRes = adapter.applyAboveFullscreen(window, controlState.aboveFullscreen)
+            controlState = controlState.copy(
+                lastAdapterLog = fsRes.message,
+                windowScreenInfo = PlatformDetector.describeWindowScreen(window),
+            )
+            System.err.println(
+                "[FloatingAssistant][M0] Started on ${diagnostics.os}/${diagnostics.displayServer}, " +
+                    "pet=${loadedPet.manifest.id}, aboveFullscreen=${fsRes.message}"
+            )
+        }
+
+        // Sync no-focus-steal when panels are closed
+        LaunchedEffect(controlState.noFocusStealWhenCollapsed, chatOpen, inspectorOpen) {
+            val shouldBlockFocus = controlState.noFocusStealWhenCollapsed && !chatOpen && !inspectorOpen
+            val res = adapter.applyNoFocusSteal(window, shouldBlockFocus)
+            controlState = controlState.copy(lastAdapterLog = res.message)
+        }
+
+        MaterialTheme(colorScheme = darkColorScheme()) {
+            CompositionLocalProvider(LocalBubbleController provides sharedBubbleController) {
+                PetSpriteWindowContent(
+                    window = window,
+                    petWindowState = petWindowState,
+                    petSpriteW = petSpriteW,
+                    petSpriteH = petSpriteH,
+                    loadedPet = loadedPet,
+                    controlState = controlState,
+                    chatOpen = chatOpen,
+                    inspectorOpen = inspectorOpen,
+                    bubbleController = sharedBubbleController,
+                    onUpdateControlState = { controlState = it },
+                    onPetMoved = { petBoundsVersion++ },
+                    onToggleChat = { chatOpen = !chatOpen },
+                    onToggleInspector = { inspectorOpen = !inspectorOpen },
+                    onResetPosition = ::resetPetPosition,
+                    onOpenDshMainWindow = {
+                        val res = adapter.openDshMainWindow()
+                        controlState = controlState.copy(lastAdapterLog = res.message)
+                        sharedBubbleController.show(res.message, if (res.ok) BubbleTone.INFO else BubbleTone.WARNING)
+                    },
+                    onQuit = ::exitApplication,
+                )
+            }
+        }
+    }
+
+    // ==================== 2. Ephemeral Speech Bubble Window (Zero Dead Area When Hidden) ====================
+    if (sharedBubbleController.messages.isNotEmpty()) {
+        val bubbleWinW = 268
+        val bubbleWinH = (sharedBubbleController.messages.size * 58 + 20).coerceIn(72, 220)
+
+        val computeBubblePos: () -> WindowPosition = {
+            val petWin = petAwtWindowRef
+            val petX = petWin?.x ?: petWindowState.position.x.value.toInt()
+            val petY = petWin?.y ?: petWindowState.position.y.value.toInt()
+            val workArea = currentMonitorWorkArea(petWin)
+            val minX = workArea.x
+            val maxX = (workArea.x + workArea.width - bubbleWinW).coerceAtLeast(minX)
+            val x = (petX + (petWinW - bubbleWinW) / 2).coerceIn(minX, maxX)
+            val aboveY = petY - bubbleWinH - 4
+            val y = if (aboveY >= workArea.y) {
+                aboveY
+            } else {
+                (petY + petWinH + 4).coerceAtMost((workArea.y + workArea.height - bubbleWinH).coerceAtLeast(workArea.y))
+            }
+            WindowPosition(x.dp, y.dp)
+        }
+
+        val bubbleWindowState = rememberWindowState(
+            position = computeBubblePos(),
+            size = DpSize(bubbleWinW.dp, bubbleWinH.dp),
+        )
+        var bubbleAwtWindowRef by remember { mutableStateOf<java.awt.Window?>(null) }
+
+        LaunchedEffect(bubbleWinH, petBoundsVersion) {
+            val nextPos = computeBubblePos()
+            bubbleWindowState.size = DpSize(bubbleWinW.dp, bubbleWinH.dp)
+            bubbleWindowState.position = nextPos
+            bubbleAwtWindowRef?.setLocation(nextPos.x.value.toInt(), nextPos.y.value.toInt())
+        }
+
+        Window(
+            onCloseRequest = {},
+            state = bubbleWindowState,
+            title = BUBBLE_WINDOW_TITLE,
+            transparent = true,
+            undecorated = true,
+            resizable = false,
+            focusable = false,
+            alwaysOnTop = controlState.alwaysOnTop,
+        ) {
+            bubbleAwtWindowRef = window
+            LaunchedEffect(window, controlState.aboveFullscreen) {
+                delay(40L)
+                adapter.applyToolWindow(window, true)
+                adapter.applyAboveFullscreen(window, controlState.aboveFullscreen)
+            }
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(4.dp),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    BubbleStack(controller = sharedBubbleController)
+                }
+            }
+        }
+    }
+
+    // ==================== 3. Independent Panel Window (Smart Avoidance & Screen Clamping) ====================
+    if (chatOpen || inspectorOpen) {
+        val panelW = when {
+            chatOpen && inspectorOpen -> 684
+            inspectorOpen -> 352
+            else -> 332
+        }
+        val panelH = when {
+            inspectorOpen -> 480
+            else -> 320
+        }
+
+        val computePanelPos: () -> WindowPosition = {
+            val petWin = petAwtWindowRef
+            val petRect = if (petWin != null) {
+                // Use the visual pet sprite rect (bottom-centered inside petWin) for tight avoidance
+                val spriteX = petWin.x + (petWin.width - petSpriteW) / 2
+                val spriteY = petWin.y + petWin.height - petSpriteH
+                Rectangle(spriteX, spriteY, petSpriteW, petSpriteH)
+            } else {
+                Rectangle(
+                    petWindowState.position.x.value.toInt(),
+                    petWindowState.position.y.value.toInt(),
+                    petSpriteW,
+                    petSpriteH,
+                )
+            }
+            val workArea = currentMonitorWorkArea(petWin)
+            val placed = PanelPlacement.computePanelPosition(
+                petBounds = petRect,
+                panelWidth = panelW,
+                panelHeight = panelH,
+                screenWorkArea = workArea,
+                gap = 12,
+            )
+            WindowPosition(placed.x.dp, placed.y.dp)
+        }
+
+        val panelWindowState = rememberWindowState(
+            position = computePanelPos(),
+            size = DpSize(panelW.dp, panelH.dp),
+        )
+
+        LaunchedEffect(panelW, panelH, petBoundsVersion, chatOpen, inspectorOpen) {
+            val nextPos = computePanelPos()
+            panelWindowState.size = DpSize(panelW.dp, panelH.dp)
+            panelWindowState.position = nextPos
+            panelAwtWindowRef?.setLocation(nextPos.x.value.toInt(), nextPos.y.value.toInt())
+        }
+
+        var clickThroughRevertJob by remember { mutableStateOf<Job?>(null) }
+
+        Window(
+            onCloseRequest = {
+                chatOpen = false
+                inspectorOpen = false
+            },
+            state = panelWindowState,
+            title = PANEL_WINDOW_TITLE,
+            transparent = true,
+            undecorated = true,
+            resizable = false,
+            alwaysOnTop = controlState.alwaysOnTop,
+        ) {
+            panelAwtWindowRef = window
+
+            LaunchedEffect(window, controlState.aboveFullscreen) {
+                delay(60L)
+                adapter.applyToolWindow(window, true)
+                adapter.applyAboveFullscreen(window, controlState.aboveFullscreen)
+            }
+
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                CompositionLocalProvider(LocalBubbleController provides sharedBubbleController) {
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(4.dp),
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            if (chatOpen) {
+                                FloatingChatPanel(
+                                    onStateChange = { controlState = controlState.copy(petState = it) },
+                                    onOpenDshMainWindow = {
+                                        val res = adapter.openDshMainWindow()
+                                        controlState = controlState.copy(lastAdapterLog = res.message)
+                                        sharedBubbleController.show(res.message, if (res.ok) BubbleTone.INFO else BubbleTone.WARNING)
+                                    },
+                                    onClose = { chatOpen = false },
+                                )
+                            }
+                            if (inspectorOpen) {
+                                SpikeControlPanel(
+                                    state = controlState,
+                                    diagnostics = diagnostics,
+                                    loadedPet = loadedPet,
+                                    discoveredPacks = discoveredPacks,
+                                    onSelectPetState = { controlState = controlState.copy(petState = it) },
+                                    onToggleCursorLook = { controlState = controlState.copy(cursorLookEnabled = it) },
+                                    onToggleAlwaysOnTop = { controlState = controlState.copy(alwaysOnTop = it) },
+                                    onToggleClickThrough = { enabled ->
+                                        clickThroughRevertJob?.cancel()
+                                        val petWin = petAwtWindowRef
+                                        if (petWin != null) {
+                                            val res = adapter.applyClickThrough(petWin, enabled)
+                                            controlState = controlState.copy(
+                                                clickThrough = enabled && res.ok,
+                                                lastAdapterLog = res.message,
+                                            )
+                                            sharedBubbleController.show(res.message, if (res.ok) BubbleTone.WARNING else BubbleTone.ERROR)
+                                            if (enabled && res.ok) {
+                                                clickThroughRevertJob = appScope.launch {
+                                                    delay(6000L)
+                                                    val revert = adapter.applyClickThrough(petWin, false)
+                                                    controlState = controlState.copy(
+                                                        clickThrough = false,
+                                                        lastAdapterLog = "6s 安全自动恢复: ${revert.message}",
+                                                    )
+                                                    sharedBubbleController.show("点穿已自动恢复（M0 安全保护）", BubbleTone.INFO)
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onToggleNoFocusSteal = { enabled ->
+                                        controlState = controlState.copy(noFocusStealWhenCollapsed = enabled)
+                                    },
+                                    onToggleAboveFullscreen = { enabled ->
+                                        val petWin = petAwtWindowRef
+                                        val res = if (petWin != null) {
+                                            adapter.applyAboveFullscreen(petWin, enabled)
+                                        } else {
+                                            adapter.applyAboveFullscreen(window, enabled)
+                                        }
+                                        panelAwtWindowRef?.let { adapter.applyAboveFullscreen(it, enabled) }
+                                        controlState = controlState.copy(
+                                            aboveFullscreen = enabled && res.ok,
+                                            lastAdapterLog = res.message,
+                                        )
+                                        sharedBubbleController.show(res.message, if (res.ok) BubbleTone.INFO else BubbleTone.WARNING)
+                                    },
+                                    onSelectScale = { sc ->
+                                        controlState = controlState.copy(
+                                            petScale = sc,
+                                            windowScreenInfo = PlatformDetector.describeWindowScreen(petAwtWindowRef),
+                                        )
+                                    },
+                                    onSelectDiscoveredPack = { pack ->
+                                        runCatching {
+                                            if (pack.isBuiltin || pack.directory == null) {
+                                                CodexPetLoader.loadBuiltin()
+                                            } else {
+                                                CodexPetLoader.loadFromDirectory(pack.directory.toPath())
+                                            }
+                                        }.onSuccess {
+                                            loadedPet = it
+                                            discoveredPacks = CodexPetLoader.discoverPetPacks()
+                                            sharedBubbleController.show("已切换素材：${it.manifest.displayName}", BubbleTone.SUCCESS)
+                                        }.onFailure { err ->
+                                            sharedBubbleController.show("加载失败: ${err.message}", BubbleTone.ERROR)
+                                        }
+                                    },
+                                    onPickCustomPackDir = {
+                                        SwingUtilities.invokeLater {
+                                            val chooser = JFileChooser().apply {
+                                                dialogTitle = "选择包含 pet.json 的 Codex Pets 目录"
+                                                fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+                                            }
+                                            if (chooser.showOpenDialog(window) == JFileChooser.APPROVE_OPTION) {
+                                                val dir = chooser.selectedFile
+                                                runCatching { CodexPetLoader.loadFromDirectory(dir.toPath()) }
+                                                    .onSuccess {
+                                                        loadedPet = it
+                                                        discoveredPacks = CodexPetLoader.discoverPetPacks()
+                                                        sharedBubbleController.show("已加载 Codex Pet：${it.manifest.displayName}", BubbleTone.SUCCESS)
+                                                    }
+                                                    .onFailure { err ->
+                                                        sharedBubbleController.show("加载失败: ${err.message}", BubbleTone.ERROR)
+                                                    }
+                                            }
+                                        }
+                                    },
+                                    onSendNotification = {
+                                        val res = adapter.sendSystemNotification("FloatingAssistant", "M0 系统通知测试成功")
+                                        controlState = controlState.copy(lastAdapterLog = res.message)
+                                        sharedBubbleController.show(res.message, if (res.ok) BubbleTone.SUCCESS else BubbleTone.WARNING)
+                                    },
+                                    onResetPosition = ::resetPetPosition,
+                                    onOpenDshMainWindow = {
+                                        val res = adapter.openDshMainWindow()
+                                        controlState = controlState.copy(lastAdapterLog = res.message)
+                                        sharedBubbleController.show(res.message, if (res.ok) BubbleTone.INFO else BubbleTone.WARNING)
+                                    },
+                                    onQuit = ::exitApplication,
+                                    onClose = { inspectorOpen = false },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PetSpriteWindowContent(
+    window: java.awt.Window,
+    petWindowState: androidx.compose.ui.window.WindowState,
+    petSpriteW: Int,
+    petSpriteH: Int,
+    loadedPet: com.floatingassistant.desktop.assets.LoadedCodexPet,
+    controlState: SpikeControlState,
+    chatOpen: Boolean,
+    inspectorOpen: Boolean,
+    bubbleController: IBubbleController,
+    onUpdateControlState: (SpikeControlState) -> Unit,
+    onPetMoved: () -> Unit,
+    onToggleChat: () -> Unit,
+    onToggleInspector: () -> Unit,
+    onResetPosition: () -> Unit,
+    onOpenDshMainWindow: () -> Unit,
+    onQuit: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var cursorLookDir by remember { mutableIntStateOf(-1) }
+    var isDragging by remember { mutableStateOf(false) }
+    var dragDirectionState by remember { mutableStateOf(PetAnimationState.RUNNING_RIGHT) }
+
+    // Effective animation state: overrides with running-left/running-right while dragging!
+    val effectivePetState = if (isDragging) dragDirectionState else controlState.petState
+
+    // Poll mouse position at ~12fps for Codex Pets v2 16-direction cursor look when idle & not dragging
+    LaunchedEffect(controlState.cursorLookEnabled, effectivePetState, loadedPet.supportsCursorLook) {
+        if (!controlState.cursorLookEnabled || !loadedPet.supportsCursorLook || effectivePetState != PetAnimationState.IDLE) {
+            cursorLookDir = -1
+            return@LaunchedEffect
+        }
+        while (true) {
+            val pointer = runCatching { MouseInfo.getPointerInfo()?.location }.getOrNull()
+            if (pointer != null && window.isShowing) {
+                val loc = runCatching { window.locationOnScreen }.getOrNull()
+                if (loc != null) {
+                    val petCenterX = loc.x + window.width / 2f
+                    val petCenterY = loc.y + window.height - (petSpriteH / 2f)
+                    val dx = pointer.x - petCenterX
+                    val dy = pointer.y - petCenterY
+                    cursorLookDir = if (dx * dx + dy * dy > 3600f) {
+                        CodexSpriteSpec.cursorLookIndex(dx, dy)
+                    } else {
+                        -1
+                    }
+                }
+            }
+            delay(85L)
+        }
+    }
+
+    fun showPetContextMenu() {
+        SwingUtilities.invokeLater {
+            val menu = JPopupMenu()
+            menu.add(JMenuItem(if (chatOpen) "收起聊天" else "展开聊天").apply {
+                addActionListener { onToggleChat() }
+            })
+            menu.add(JMenuItem(if (inspectorOpen) "关闭 M0 实验面板" else "打开 M0 实验面板").apply {
+                addActionListener { onToggleInspector() }
+            })
+            menu.addSeparator()
+
+            val stateSubMenu = JMenu("切换动画状态")
+            PetAnimationState.entries.forEach { st ->
+                stateSubMenu.add(JMenuItem(st.displayLabel).apply {
+                    addActionListener {
+                        onUpdateControlState(controlState.copy(petState = st))
+                    }
+                })
+            }
+            menu.add(stateSubMenu)
+            menu.add(JMenuItem("恢复默认位置").apply {
+                addActionListener { onResetPosition() }
+            })
+            menu.add(JMenuItem("唤起 DSH 主窗").apply {
+                addActionListener { onOpenDshMainWindow() }
+            })
+            menu.addSeparator()
+            menu.add(JMenuItem("退出 FloatingAssistant").apply {
+                addActionListener { onQuit() }
+            })
+
+            val pointer = runCatching { MouseInfo.getPointerInfo()?.location }.getOrNull()
+            val winLoc = runCatching { window.locationOnScreen }.getOrNull()
+            val localX = if (pointer != null && winLoc != null) pointer.x - winLoc.x else window.width / 2
+            val localY = if (pointer != null && winLoc != null) pointer.y - winLoc.y else window.height / 2
+            menu.show(window, localX, localY)
+        }
+    }
+
+    var dragStartMouseX by remember { mutableIntStateOf(0) }
+    var dragStartMouseY by remember { mutableIntStateOf(0) }
+    var dragStartWinX by remember { mutableIntStateOf(0) }
+    var dragStartWinY by remember { mutableIntStateOf(0) }
+    var lastMouseX by remember { mutableIntStateOf(0) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            // Right-click context menu
+            .pointerInput(chatOpen, inspectorOpen, controlState) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                            event.changes.forEach { it.consume() }
+                            showPetContextMenu()
+                        }
+                    }
+                }
+            }
+            // Drag pet with running-left / running-right animation
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = {
+                        val p = MouseInfo.getPointerInfo()?.location
+                        if (p != null) {
+                            dragStartMouseX = p.x
+                            dragStartMouseY = p.y
+                            lastMouseX = p.x
+                            dragStartWinX = window.x
+                            dragStartWinY = window.y
+                        }
+                        isDragging = true
+                    },
+                    onDrag = { change, _ ->
+                        change.consume()
+                        val p = MouseInfo.getPointerInfo()?.location
+                        if (p != null) {
+                            val stepDx = p.x - lastMouseX
+                            if (stepDx < -1) {
+                                dragDirectionState = PetAnimationState.RUNNING_LEFT
+                            } else if (stepDx > 1) {
+                                dragDirectionState = PetAnimationState.RUNNING_RIGHT
+                            }
+                            lastMouseX = p.x
+
+                            val nx = dragStartWinX + (p.x - dragStartMouseX)
+                            val ny = dragStartWinY + (p.y - dragStartMouseY)
+                            window.setLocation(nx, ny)
+                            onPetMoved()
+                        }
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        petWindowState.position = WindowPosition(window.x.dp, window.y.dp)
+                        onUpdateControlState(
+                            controlState.copy(
+                                windowScreenInfo = PlatformDetector.describeWindowScreen(window),
+                            )
+                        )
+                        onPetMoved()
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                    },
+                )
+            }
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {
+                    scope.launch {
+                        val prev = controlState.petState
+                        onUpdateControlState(controlState.copy(petState = PetAnimationState.JUMPING))
+                        bubbleController.show("戳到我啦！(右键打开菜单 / 双击聊天)", BubbleTone.INFO, durationMs = 2200L)
+                        delay(900L)
+                        if (controlState.petState == PetAnimationState.JUMPING) {
+                            onUpdateControlState(controlState.copy(petState = if (prev == PetAnimationState.JUMPING) PetAnimationState.IDLE else prev))
+                        }
+                    }
+                },
+                onDoubleClick = onToggleChat,
+            ),
+    ) {
+        CodexPetSprite(
+            pet = loadedPet,
+            state = effectivePetState,
+            cursorLookDirection = cursorLookDir.takeIf { it >= 0 && !isDragging },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+private fun currentMonitorWorkArea(window: java.awt.Window?): Rectangle {
+    val cfg = window?.graphicsConfiguration
+        ?: GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration
+    val bounds = cfg.bounds
+    val insets = runCatching { Toolkit.getDefaultToolkit().getScreenInsets(cfg) }.getOrNull()
+    return if (insets != null) {
+        Rectangle(
+            bounds.x + insets.left,
+            bounds.y + insets.top,
+            (bounds.width - insets.left - insets.right).coerceAtLeast(320),
+            (bounds.height - insets.top - insets.bottom).coerceAtLeast(320),
+        )
+    } else {
+        bounds
+    }
+}
+
+private fun createTrayIconImage(): BufferedImage {
+    val img = BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB)
+    val g = img.createGraphics()
+    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+    g.color = java.awt.Color(59, 130, 246)
+    g.fillRoundRect(4, 6, 24, 22, 10, 10)
+    g.color = java.awt.Color(15, 23, 42)
+    g.fillRoundRect(8, 11, 16, 10, 5, 5)
+    g.color = java.awt.Color(56, 189, 248)
+    g.fillOval(11, 14, 4, 4)
+    g.fillOval(17, 14, 4, 4)
+    g.dispose()
+    return img
+}
