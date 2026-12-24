@@ -11,7 +11,8 @@
 - [x] 拖拽播放 `running-left` / `running-right` 动画、单击互动、双击展开聊天、右键原生菜单与系统托盘
 - [x] **Codex Pets 素材兼容**：原生支持 Codex Pets v1（`8×9`，`1536×1872`）与 v2（`8×11`，`1536×2288`，含 16 方向视线追踪）`pet.json` + `.webp`/`.png` 素材包，内置一套 v2 占位素材
 - [x] DSH `0.3.0-rc.5` 运行时能力清单核查与跨平台降级矩阵
-- [ ] M1：DSH Host 插件骨架与 `stdin/stdout` JSON Lines 端到端通信
+- [x] **v1 IPC 协议与桌面端 `--ipc=stdio`**：完成 `stdin/stdout` JSON Lines 协议规范、Node.js ESM 编解码器、Kotlin 端接入及双端共享契约测试
+- [ ] M1 剩余：DSH Host 插件（`plugin/`）拉起与回收桌面子进程，并在 DSH 隔离 profile 中联调验收
 - [ ] M2：真实 DSH 会话状态与非模态提醒
 - [ ] M3：浮窗专属会话聊天与流式输出
 

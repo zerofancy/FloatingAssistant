@@ -1,0 +1,8 @@
+{"case":"malformed_json","expectedCode":"INVALID_JSON","raw":"{not valid json"}
+{"case":"non_object_root","expectedCode":"INVALID_ENVELOPE","raw":"[1,2,3]"}
+{"case":"unsupported_version","expectedCode":"UNSUPPORTED_PROTOCOL_VERSION","raw":"{\"protocolVersion\":2,\"type\":\"desktop.ready\",\"timestampMs\":1766544000000,\"payload\":{}}"}
+{"case":"missing_type","expectedCode":"INVALID_ENVELOPE","raw":"{\"protocolVersion\":1,\"timestampMs\":1766544000000,\"payload\":{}}"}
+{"case":"unknown_type","expectedCode":"UNKNOWN_MESSAGE_TYPE","raw":"{\"protocolVersion\":1,\"type\":\"host.unknown.future\",\"timestampMs\":1766544000000,\"payload\":{}}"}
+{"case":"negative_seq","expectedCode":"INVALID_ENVELOPE","raw":"{\"protocolVersion\":1,\"type\":\"desktop.heartbeat\",\"seq\":-1,\"timestampMs\":1766544000000,\"payload\":{}}"}
+{"case":"non_object_payload","expectedCode":"INVALID_ENVELOPE","raw":"{\"protocolVersion\":1,\"type\":\"desktop.heartbeat\",\"timestampMs\":1766544000000,\"payload\":\"bad\"}"}
+{"case":"missing_timestamp","expectedCode":"INVALID_ENVELOPE","raw":"{\"protocolVersion\":1,\"type\":\"desktop.heartbeat\",\"payload\":{}}"}

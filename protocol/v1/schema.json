@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/zerofancy/FloatingAssistant/protocol/v1/schema.json",
+  "title": "FloatingAssistant IPC v1 Envelope",
+  "type": "object",
+  "required": ["protocolVersion", "type", "timestampMs", "payload"],
+  "properties": {
+    "protocolVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "desktop.ready",
+        "desktop.heartbeat",
+        "desktop.chat.send",
+        "desktop.chat.cancel",
+        "desktop.action.open_dsh",
+        "host.welcome",
+        "host.heartbeat_ack",
+        "host.state.snapshot",
+        "host.state.delta",
+        "host.bubble",
+        "host.chat.stream",
+        "host.chat.done",
+        "host.chat.error",
+        "host.shutdown",
+        "protocol.error"
+      ]
+    },
+    "requestId": {
+      "type": ["string", "null"]
+    },
+    "sessionId": {
+      "type": ["string", "null"]
+    },
+    "seq": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "timestampMs": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "payload": {
+      "type": "object"
+    }
+  },
+  "additionalProperties": true
+}

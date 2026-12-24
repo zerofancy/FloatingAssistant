@@ -41,6 +41,9 @@ import com.floatingassistant.desktop.assets.CodexPetLoader
 import com.floatingassistant.desktop.assets.CodexPetSprite
 import com.floatingassistant.desktop.assets.CodexSpriteSpec
 import com.floatingassistant.desktop.assets.PetAnimationState
+import com.floatingassistant.desktop.ipc.IpcPetStatus
+import com.floatingassistant.desktop.ipc.IpcProtocol
+import com.floatingassistant.desktop.ipc.StdioIpcClient
 import com.floatingassistant.desktop.platform.GlobalHotkeyManager
 import com.floatingassistant.desktop.platform.PlatformDetector
 import com.floatingassistant.desktop.platform.PlatformWindowAdapter
@@ -56,6 +59,9 @@ import com.floatingassistant.desktop.ui.SpikeControlState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import java.awt.GraphicsEnvironment
 import java.awt.MouseInfo
 import java.awt.Rectangle
@@ -71,8 +77,10 @@ import javax.swing.SwingUtilities
 private const val PET_WINDOW_TITLE = "FloatingAssistant-Pet"
 private const val BUBBLE_WINDOW_TITLE = "FloatingAssistant-Bubble"
 private const val PANEL_WINDOW_TITLE = "FloatingAssistant-Panel"
+private const val APP_VERSION = "0.1.0-m1"
 
-fun main() = application {
+fun main(args: Array<String>) = application {
+    val ipcStdioMode = remember { args.any { it == "--ipc=stdio" } }
     val appScope = rememberCoroutineScope()
     val sharedBubbleController = remember(appScope) { DefaultBubbleController(appScope) }
     val diagnostics = remember { PlatformDetector.collectDiagnostics() }
@@ -157,6 +165,85 @@ fun main() = application {
         controlState = controlState.copy(hotkeyStatus = "${res.level.label}: ${res.message}")
         System.err.println("[FloatingAssistant][M0] Hotkey init: ${res.message}")
         onDispose { manager.unregister() }
+    }
+
+    // Optional `--ipc=stdio` bridge for DSH Host plugin
+    var ipcClientRef by remember { mutableStateOf<StdioIpcClient?>(null) }
+    DisposableEffect(ipcStdioMode) {
+        if (!ipcStdioMode) {
+            return@DisposableEffect onDispose {}
+        }
+        val client = StdioIpcClient(
+            isChatOpenProvider = { chatOpen },
+            onMessage = { env ->
+                SwingUtilities.invokeLater {
+                    when (env.type) {
+                        IpcProtocol.TYPE_HOST_WELCOME -> {
+                            val dshVer = env.payload["dshVersion"]?.jsonPrimitive?.contentOrNull ?: "unknown"
+                            System.err.println("[FloatingAssistant][IPC] Connected to DSH Host ($dshVer)")
+                            sharedBubbleController.show("已连接 DSH ($dshVer)", BubbleTone.SUCCESS, durationMs = 2200L)
+                        }
+                        IpcProtocol.TYPE_HOST_STATE_SNAPSHOT, IpcProtocol.TYPE_HOST_STATE_DELTA -> {
+                            val statusStr = env.payload["status"]?.jsonPrimitive?.contentOrNull
+                            val status = IpcPetStatus.fromWire(statusStr)
+                            if (status != null) {
+                                controlState = controlState.copy(petState = status.toPetAnimationState())
+                            }
+                        }
+                        IpcProtocol.TYPE_HOST_BUBBLE -> {
+                            val text = env.payload["text"]?.jsonPrimitive?.contentOrNull
+                            if (!text.isNullOrBlank()) {
+                                val tone = when (env.payload["tone"]?.jsonPrimitive?.contentOrNull?.lowercase()) {
+                                    "success" -> BubbleTone.SUCCESS
+                                    "warning" -> BubbleTone.WARNING
+                                    "error" -> BubbleTone.ERROR
+                                    else -> BubbleTone.INFO
+                                }
+                                val durationMs = (env.payload["durationMs"]?.jsonPrimitive?.longOrNull ?: 3500L)
+                                    .coerceIn(1000L, 15_000L)
+                                val action = env.payload["action"]?.jsonPrimitive?.contentOrNull
+                                sharedBubbleController.show(
+                                    text = text,
+                                    tone = tone,
+                                    durationMs = durationMs,
+                                    actionLabel = if (action == "open_dsh") "回 DSH 查看" else null,
+                                    onAction = if (action == "open_dsh") {
+                                        {
+                                            ipcClientRef?.sendOpenDsh("bubble_action", env.sessionId)
+                                            adapter.openDshMainWindow()
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                )
+                            }
+                        }
+                        IpcProtocol.TYPE_HOST_SHUTDOWN -> {
+                            System.err.println("[FloatingAssistant][IPC] Received host.shutdown, exiting cleanly")
+                            exitApplication()
+                        }
+                    }
+                }
+            },
+            onEof = {
+                SwingUtilities.invokeLater {
+                    System.err.println("[FloatingAssistant][IPC] Host stdin closed (EOF), exiting to avoid orphan process")
+                    exitApplication()
+                }
+            },
+        )
+        ipcClientRef = client
+        client.start(
+            appVersion = APP_VERSION,
+            os = diagnostics.os.name,
+            displayServer = diagnostics.displayServer.name,
+            petId = loadedPet.manifest.id,
+            aboveFullscreen = controlState.aboveFullscreen,
+        )
+        onDispose {
+            client.stop()
+            ipcClientRef = null
+        }
     }
 
     // System Tray menu

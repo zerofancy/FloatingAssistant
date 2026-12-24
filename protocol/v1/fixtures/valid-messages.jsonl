@@ -1,0 +1,18 @@
+{"protocolVersion":1,"type":"desktop.ready","requestId":"boot-1","seq":1,"timestampMs":1766544000000,"payload":{"appVersion":"0.1.0-m1","os":"MACOS","displayServer":"QUARTZ","petId":"default-dsh-pet","capabilities":{"clickThrough":false,"aboveFullscreen":true}}}
+{"protocolVersion":1,"type":"host.welcome","requestId":"boot-1","seq":1,"timestampMs":1766544000100,"payload":{"pluginVersion":"0.1.0","dshVersion":"0.3.0-rc.5","heartbeatIntervalMs":10000,"heartbeatTimeoutMs":30000}}
+{"protocolVersion":1,"type":"desktop.heartbeat","seq":2,"timestampMs":1766544010000,"payload":{"uptimeMs":10000,"chatOpen":false}}
+{"protocolVersion":1,"type":"host.heartbeat_ack","seq":2,"timestampMs":1766544010010,"payload":{"serverTimeMs":1766544010010}}
+{"protocolVersion":1,"type":"host.state.snapshot","sessionId":"session-main","seq":10,"timestampMs":1766544011000,"payload":{"status":"idle","summary":"就绪","activeSessionCount":1,"pendingAttention":false}}
+{"protocolVersion":1,"type":"host.state.delta","sessionId":"session-main","seq":11,"timestampMs":1766544012000,"payload":{"status":"thinking","summary":"正在分析代码...","unknownFutureField":"ignored-safely"}}
+{"protocolVersion":1,"type":"host.state.delta","sessionId":"session-main","seq":12,"timestampMs":1766544013000,"payload":{"status":"tool_running","summary":"运行测试中","toolName":"shell"}}
+{"protocolVersion":1,"type":"host.state.delta","sessionId":"session-main","seq":13,"timestampMs":1766544014000,"payload":{"status":"waiting_permission","summary":"等待确认工具执行权限"}}
+{"protocolVersion":1,"type":"host.bubble","requestId":"notif-1","sessionId":"session-main","seq":14,"timestampMs":1766544014050,"payload":{"id":"b-1","text":"需要你确认工具执行权限","tone":"warning","durationMs":5000,"action":"open_dsh"}}
+{"protocolVersion":1,"type":"desktop.action.open_dsh","requestId":"open-1","sessionId":"session-main","seq":3,"timestampMs":1766544015000,"payload":{"reason":"approval"}}
+{"protocolVersion":1,"type":"host.state.delta","sessionId":"session-main","seq":15,"timestampMs":1766544018000,"payload":{"status":"completed","summary":"本轮任务已完成"}}
+{"protocolVersion":1,"type":"desktop.chat.send","requestId":"chat-1","sessionId":"session-pet","seq":4,"timestampMs":1766544020000,"payload":{"text":"帮我总结一下今天的改动","clientMessageId":"cm-1"}}
+{"protocolVersion":1,"type":"host.chat.stream","requestId":"chat-1","sessionId":"session-pet","seq":16,"timestampMs":1766544020500,"payload":{"messageId":"msg-1","delta":"今天主要完成了 M0 浮窗与 IPC 协议设计。"}}
+{"protocolVersion":1,"type":"host.chat.done","requestId":"chat-1","sessionId":"session-pet","seq":17,"timestampMs":1766544021000,"payload":{"messageId":"msg-1","finishReason":"stop"}}
+{"protocolVersion":1,"type":"desktop.chat.cancel","requestId":"chat-2","sessionId":"session-pet","seq":5,"timestampMs":1766544022000,"payload":{"targetRequestId":"chat-1"}}
+{"protocolVersion":1,"type":"host.chat.error","requestId":"chat-2","sessionId":"session-pet","seq":18,"timestampMs":1766544022100,"payload":{"code":"UPSTREAM_TIMEOUT","message":"模型响应超时","retryable":true}}
+{"protocolVersion":1,"type":"host.shutdown","requestId":"shut-1","seq":19,"timestampMs":1766544030000,"payload":{"reason":"plugin_disabled"}}
+{"protocolVersion":1,"type":"protocol.error","seq":6,"timestampMs":1766544030100,"payload":{"code":"INVALID_JSON","message":"Malformed JSON line"}}
