@@ -43,6 +43,8 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -122,7 +124,17 @@ fun FloatingChatPanel(
     }
 
     Surface(
-        modifier = modifier.width(340.dp),
+        modifier = modifier
+            .width(340.dp)
+            .semantics { contentDescription = "DSH 桌宠对话面板" }
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown && ev.key == Key.Escape) {
+                    onClose()
+                    true
+                } else {
+                    false
+                }
+            },
         shape = RoundedCornerShape(16.dp),
         color = Color(0xF5111827),
         border = BorderStroke(1.dp, Color(0xFF334155)),

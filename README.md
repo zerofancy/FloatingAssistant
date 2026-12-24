@@ -1,10 +1,10 @@
 # FloatingAssistant
 
-> **WIP (Work in Progress)** — 已实现 M0–M3：桌面浮窗、真实 DSH 会话状态与提醒、桌宠专属会话聊天。Windows / Linux 实机验收仍待完成。
+> **WIP (Work in Progress)** — 已实现 M0–M4：桌面浮窗、真实 DSH 会话状态与提醒、桌宠专属会话聊天、分区互动、持久化偏好设置与位置记忆。Windows / Linux 实机验收与 M5 三平台打包发布仍待完成。
 
 跨平台 **DeepSeek Harness (DSH)** 桌宠应用，采用 **Compose Desktop（Kotlin/JVM）独立透明悬浮窗 + DSH Host 插件（Node.js/ESM）** 架构，目标支持 Windows、Linux 和 macOS。
 
-## 当前进度（M0–M3）
+## 当前进度（M0–M4）
 
 - [x] Compose Desktop 透明、无边框、置顶桌宠悬浮窗（默认支持全屏上方 / 全桌面空间）
 - [x] 独立桌宠窗 / 按需气泡窗 / 独立面板窗（展开或关闭面板时桌宠不跳动，面板自动避让桌宠与屏幕边缘）
@@ -17,6 +17,8 @@
 - [x] M2 实现与 macOS 隔离验收：多会话真实状态、完成/审批/提问提醒、免打扰及重连快照
 - [ ] M2 Windows / Linux 实机验收
 - [x] M3：浮窗专属会话聊天、流式输出、精准停止与历史恢复
+- [x] M4：头部/身体分区互动、拖拽位置记忆与多屏自动找回、持久化偏好设置（含 Codex Pets 素材包切换记忆）、`Esc` 键盘导航与无障碍标签
+- [ ] M5：三平台安装包（`.dmg` / `.msi` / `.deb`）、签名公证与跨平台实机验收
 
 详见 [ROADMAP.md](ROADMAP.md) 与 [docs/](docs/)：
 - [M0 DSH 0.3.0-rc.5 能力核查清单](docs/m0-dsh-capability-inventory.md)
@@ -26,6 +28,7 @@
 - [M1 实现与验收记录](docs/m1-verification.md)
 - [M2 实现与验收记录](docs/m2-verification.md)
 - [M3 实现与验收记录](docs/m3-verification.md)
+- [M4 实现与验收记录](docs/m4-verification.md)
 
 在 DSH 中启用 [Host 插件](plugin/README.md)后，桌宠默认显示真实状态，双击桌宠或从菜单选择「展开聊天」，即可在独立的「桌宠对话」中向 DSH 提问。回复支持流式显示、Markdown 和代码块；重新连接后可查看最近历史，不需在桌宠中配置模型或 API Key。「停止」不会取消其他工作台会话。
 
