@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createEnvelope, decodeLine, encodeLine, MAX_MESSAGE_BYTES } from '../protocol/v1/codec.mjs'
+import { registerProcessCleanup, unregisterProcessCleanup } from './process-lifecycle.js'
 
 const DEMO_SESSION_ID = 'm1-simulation'
 const MAX_PENDING_WRITES = 64
@@ -28,6 +29,11 @@ function errorMessage(error) {
   return error instanceof Error ? error.message : String(error)
 }
 
+function safeErrorCode(value) {
+  const code = String(value ?? 'UNKNOWN_ERROR')
+  return /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : 'UNTRUSTED_ERROR_CODE'
+}
+
 /** Owns one desktop process at a time, including every timer and protocol buffer. */
 export class DesktopSupervisor extends EventEmitter {
   constructor(options) {
@@ -35,6 +41,7 @@ export class DesktopSupervisor extends EventEmitter {
     this.launch = options.launch
     this.spawnProcess = options.spawnProcess ?? spawn
     this.logger = options.logger ?? console
+    this.verboseDesktopLogs = options.verboseDesktopLogs ?? false
     this.pluginVersion = options.pluginVersion ?? '0.1.0'
     this.dshVersion = options.dshVersion ?? 'unknown'
     this.mockDemoOnReady = options.mockDemoOnReady ?? false
@@ -43,6 +50,7 @@ export class DesktopSupervisor extends EventEmitter {
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 10000
     this.heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? 30000
     this.maxRestarts = options.maxRestarts ?? 3
+    this.restartResetMs = options.restartResetMs ?? 30000
     this.restartBackoffMs = options.restartBackoffMs ?? 500
     this.shutdownGraceMs = options.shutdownGraceMs ?? 1200
     this.killGraceMs = options.killGraceMs ?? 1000
@@ -51,8 +59,10 @@ export class DesktopSupervisor extends EventEmitter {
     this.exhausted = false
     this.restartsUsed = 0
     this.retryTimer = null
+    this.resetTimer = null
     this.generation = 0
     this.sequence = -1
+    this.processCleanup = () => this.terminateForHostExit()
     this.latestState = { status: 'idle', summary: '空闲', activeSessionCount: 0, pendingAttention: false }
     this.latestSessionId = undefined
   }
@@ -79,6 +89,12 @@ export class DesktopSupervisor extends EventEmitter {
     return this.#send(record, 'host.bubble', payload, { sessionId, seq: ++this.sequence })
   }
 
+  dismissPersistentReminders() {
+    const record = this.current
+    if (!record?.ready || record.termination) return false
+    return this.#send(record, 'host.dismiss_reminders')
+  }
+
   sendChat(type, payload, options, generation) {
     const record = this.current
     if (!record?.ready || record.termination || (generation !== undefined && generation !== record.generation)) return false
@@ -89,6 +105,7 @@ export class DesktopSupervisor extends EventEmitter {
     if (this.active || this.current) return
     this.active = true
     this.exhausted = false
+    registerProcessCleanup(this.processCleanup)
     this.#spawnNext()
   }
 
@@ -96,9 +113,13 @@ export class DesktopSupervisor extends EventEmitter {
     this.active = false
     if (this.retryTimer) clearTimeout(this.retryTimer)
     this.retryTimer = null
+    this.#clearResetTimer()
     const record = this.current
-    if (record) await this.#terminate(record, reason)
+    const cleaned = record ? await this.#terminate(record, reason) : true
+    if (cleaned) unregisterProcessCleanup(this.processCleanup)
+    else this.logger.error?.(`[FloatingAssistant] Desktop cleanup incomplete for PID ${record?.child?.pid}; Host exit fallback remains registered`)
     this.emit('stopped', { reason })
+    return cleaned
   }
 
   #spawnNext() {
@@ -108,8 +129,9 @@ export class DesktopSupervisor extends EventEmitter {
       child = this.spawnProcess(this.launch.command, this.launch.args, {
         cwd: this.launch.cwd,
         env: this.launch.env,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      detached: process.platform !== 'win32',
       })
     } catch (error) {
       this.logger.error?.(`[FloatingAssistant] Desktop spawn failed: ${errorMessage(error)}`)
@@ -123,16 +145,21 @@ export class DesktopSupervisor extends EventEmitter {
       pending: Buffer.alloc(0),
       oversized: false,
       ready: false,
+      readyAt: null,
       lastHeartbeat: Date.now(),
+      heartbeatCount: 0,
       timers: new Set(),
       writeQueue: [],
       writeBlocked: false,
+      stderrBytes: 0,
+      stderrNoticeSent: false,
       termination: null,
       resolveClose: null,
       closePromise: null,
     }
     record.closePromise = new Promise(resolve => { record.resolveClose = resolve })
     this.current = record
+    this.logger.info?.(`[FloatingAssistant] Desktop process spawned (pid=${child.pid}, generation=${record.generation})`)
 
     child.once('error', error => {
       if (this.current === record) this.logger.warn?.(`[FloatingAssistant] Desktop process error: ${errorMessage(error)}`)
@@ -142,7 +169,14 @@ export class DesktopSupervisor extends EventEmitter {
     child.stdout.on('end', () => this.#onEnd(record))
     child.stderr.on('data', chunk => {
       const text = chunk.toString('utf8').trim()
-      if (text) this.logger.debug?.(`[FloatingAssistant][desktop] ${text.slice(0, STDERR_LIMIT)}`)
+      if (!text) return
+      record.stderrBytes += chunk.length
+      if (this.verboseDesktopLogs) {
+        this.logger.debug?.(`[FloatingAssistant][desktop] ${text.slice(0, STDERR_LIMIT)}`)
+      } else if (!record.stderrNoticeSent) {
+        record.stderrNoticeSent = true
+        this.logger.debug?.(`[FloatingAssistant][desktop] stderr output received (${record.stderrBytes} bytes total so far); enable verboseDesktopLogs for raw diagnostics`)
+      }
     })
     child.stdin.on('error', error => {
       if (!record.termination && this.current === record) {
@@ -172,33 +206,37 @@ export class DesktopSupervisor extends EventEmitter {
   #onClose(record, code, signal) {
     if (record.closed) return
     record.closed = true
-    for (const timer of record.timers) {
-      clearTimeout(timer)
-      clearInterval(timer)
+    if (!record.termination) {
+      for (const timer of record.timers) {
+        clearTimeout(timer)
+        clearInterval(timer)
+      }
+      record.timers.clear()
     }
-    record.timers.clear()
     record.pending = Buffer.alloc(0)
     record.writeQueue = []
-    if (this.current === record) this.current = null
     record.resolveClose?.({ code, signal })
     this.emit('exit', { pid: record.child.pid, code, signal, requested: Boolean(record.termination) })
-    if (this.active) {
-      this.logger.warn?.(`[FloatingAssistant] Desktop exited (code=${code ?? 'null'}, signal=${signal ?? 'none'}); evaluating reconnect`)
-      this.#scheduleRetry()
+    if (this.active && !record.termination) {
+      this.logger.warn?.(`[FloatingAssistant] Desktop leader exited (code=${code ?? 'null'}, signal=${signal ?? 'none'}); cleaning its process group before reconnect`)
+      void this.#terminate(record, 'process_exit')
     }
   }
 
   #scheduleRetry() {
     if (!this.active || this.exhausted || this.retryTimer || this.current) return
-    if (this.restartsUsed >= this.maxRestarts) {
+    if (this.maxRestarts >= 0 && this.restartsUsed >= this.maxRestarts) {
       this.exhausted = true
-      this.logger.error?.(`[FloatingAssistant] Desktop restart limit reached (${this.maxRestarts}); no further processes will be started`)
+      this.logger.error?.(`[FloatingAssistant] Desktop restart limit reached (${this.maxRestarts}); no further processes will be started. Fix the runtime and reload the plugin`)
       this.emit('exhausted', { attempts: this.restartsUsed })
       return
     }
     const attempt = ++this.restartsUsed
-    const delay = Math.min(this.restartBackoffMs * (2 ** (attempt - 1)), 5000)
-    this.logger.info?.(`[FloatingAssistant] Desktop reconnect attempt ${attempt}/${this.maxRestarts} scheduled in ${delay}ms`)
+    const delay = this.maxRestarts < 0
+      ? Math.min(30000, this.restartBackoffMs * (2 ** Math.min(attempt - 1, 10)))
+      : Math.min(5000, this.restartBackoffMs * (2 ** (attempt - 1)))
+    const budget = this.maxRestarts < 0 ? 'unlimited' : `${attempt}/${this.maxRestarts}`
+    this.logger.info?.(`[FloatingAssistant] Desktop reconnect attempt ${budget} scheduled in ${delay}ms`)
     this.emit('restartScheduled', { attempt, delay })
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null
@@ -209,35 +247,60 @@ export class DesktopSupervisor extends EventEmitter {
   #restart(record) {
     if (!this.active || this.current !== record || record.termination) return
     this.emit('restart', { pid: record.child.pid })
+    this.#clearResetTimer()
     void this.#terminate(record, 'reload')
   }
 
   async #terminate(record, reason) {
     if (record.termination) return record.termination
+    this.#clearResetTimer()
     record.termination = (async () => {
-      this.#send(record, 'host.shutdown', { reason })
+      if (!record.closed) this.#send(record, 'host.shutdown', { reason })
       this.#setTimer(record, () => {
-        if (!record.closed) record.child.kill('SIGTERM')
+        if (this.#processGroupAlive(record)) this.#killNow(record, false)
       }, this.shutdownGraceMs)
       this.#setTimer(record, () => {
-        if (!record.closed) {
-          this.logger.warn?.('[FloatingAssistant] Desktop ignored graceful shutdown; forcing termination')
-          record.child.kill('SIGKILL')
+        if (this.#processGroupAlive(record)) {
+          this.logger.warn?.('[FloatingAssistant] Desktop or descendants ignored graceful shutdown; forcing process group termination')
+          this.#killNow(record, true)
         }
       }, this.shutdownGraceMs + this.killGraceMs)
-      await Promise.race([
-        record.closePromise,
-        new Promise(resolve => {
-          const timer = setTimeout(() => {
-            this.logger.error?.('[FloatingAssistant] Desktop did not report exit after SIGKILL')
-            resolve()
-          }, this.shutdownGraceMs + this.killGraceMs + 1500)
-          timer.unref?.()
-          record.timers.add(timer)
-        }),
-      ])
+
+      const deadline = Date.now() + this.shutdownGraceMs + this.killGraceMs + 2000
+      while (this.#processGroupAlive(record) && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 40))
+      }
+      const reaped = !this.#processGroupAlive(record)
+      for (const timer of record.timers) {
+        clearTimeout(timer)
+        clearInterval(timer)
+      }
+      record.timers.clear()
+      if (reaped) {
+        if (this.current === record) this.current = null
+        if (this.active) this.#scheduleRetry()
+      } else {
+        this.exhausted = true
+        this.logger.error?.(`[FloatingAssistant] Desktop process group ${record.child.pid} is still alive after forced termination; reconnect blocked to avoid duplicate windows`)
+        this.emit('exhausted', { attempts: this.restartsUsed, reason: 'process_group_alive' })
+      }
+      return reaped
     })()
     return record.termination
+  }
+
+  #processGroupAlive(record) {
+    const pid = record.child?.pid
+    if (!pid) return false
+    // Windows taskkill /t is synchronous; the leader close is the portable completion signal.
+    if (process.platform === 'win32') return !record.closed
+    try {
+      process.kill(-pid, 0)
+      return true
+    } catch (error) {
+      if (error.code === 'EPERM') return true
+      return false
+    }
   }
 
   #setTimer(record, callback, delay) {
@@ -308,8 +371,11 @@ export class DesktopSupervisor extends EventEmitter {
         return
       }
       record.ready = true
+      record.readyAt = Date.now()
+      this.#scheduleRestartReset()
       if (record.generation > 1) {
-        this.logger.info?.(`[FloatingAssistant] Desktop reconnected (generation ${record.generation}, ${this.restartsUsed}/${this.maxRestarts} attempts used)`)
+        const budget = this.maxRestarts < 0 ? 'unlimited' : `${this.restartsUsed}/${this.maxRestarts}`
+        this.logger.info?.(`[FloatingAssistant] Desktop reconnected (generation ${record.generation}, ${budget} attempts used)`)
       }
       this.#send(record, 'host.welcome', {
         pluginVersion: this.pluginVersion,
@@ -330,18 +396,22 @@ export class DesktopSupervisor extends EventEmitter {
     }
     if (type === 'desktop.heartbeat') {
       record.lastHeartbeat = Date.now()
+      record.heartbeatCount++
       this.#send(record, 'host.heartbeat_ack', { serverTimeMs: Date.now() }, { requestId })
       this.emit('heartbeat', { pid: record.child.pid, uptimeMs: payload.uptimeMs })
       return
     }
     if (type === 'protocol.error') {
-      this.logger.warn?.(`[FloatingAssistant] Desktop reported ${payload.code ?? 'UNKNOWN_ERROR'}: ${String(payload.message ?? '').slice(0, 240)}`)
+      const code = safeErrorCode(payload.code)
+      this.logger.warn?.(`[FloatingAssistant] Desktop reported ${code} (pid=${record.child.pid}, generation=${record.generation})`)
       this.emit('desktopProtocolError', payload)
       return
     }
     if (type === 'desktop.action.open_dsh') {
-      // The desktop adapter owns the platform-specific focus action; the Host only observes it.
-      this.emit('openDsh', { reason: payload.reason, sessionId: envelope.sessionId })
+      // The desktop adapter raises the window; the Host relays the session to its renderer.
+      if (record.ready && !record.termination) {
+        this.emit('openDsh', { reason: payload.reason, sessionId: envelope.sessionId })
+      }
       return
     }
     if (type === 'desktop.chat.sync' || type === 'desktop.chat.send' || type === 'desktop.chat.cancel') {
@@ -360,7 +430,8 @@ export class DesktopSupervisor extends EventEmitter {
   }
 
   #protocolError(record, code, message) {
-    this.logger.warn?.(`[FloatingAssistant] Desktop protocol ${code}: ${String(message).slice(0, 240)}`)
+    const safeCode = safeErrorCode(code)
+    this.logger.warn?.(`[FloatingAssistant] Desktop protocol ${safeCode} (pid=${record.child.pid}, generation=${record.generation})`)
     this.emit('protocolError', { code, message })
     this.#send(record, 'protocol.error', { code, message: String(message).slice(0, 512) })
   }
@@ -368,6 +439,69 @@ export class DesktopSupervisor extends EventEmitter {
   #sendSnapshot(record) {
     const seq = ++this.sequence
     this.#send(record, 'host.state.snapshot', this.latestState, { sessionId: this.latestSessionId, seq })
+  }
+
+  #scheduleRestartReset() {
+    this.#clearResetTimer()
+    if (!this.active || !this.current) return
+    const record = this.current
+    this.resetTimer = setTimeout(() => {
+      this.resetTimer = null
+      if (!this.active || this.exhausted || this.current !== record || record.termination || record.closed) return
+      const now = Date.now()
+      const heartbeatFresh = now - record.lastHeartbeat <= this.heartbeatIntervalMs * 2
+      const stable = record.ready && record.readyAt !== null
+        && now - record.readyAt >= this.restartResetMs
+        && record.heartbeatCount >= 2 && heartbeatFresh
+      if (stable) {
+        this.logger.info?.(`[FloatingAssistant] Desktop remained stable for ${this.restartResetMs}ms; restart budget reset`)
+        this.restartsUsed = 0
+      } else if (record.ready) {
+        this.#scheduleRestartReset(Math.max(50, Math.min(1000, this.heartbeatIntervalMs)))
+      }
+    }, this.restartResetMs)
+    this.resetTimer.unref?.()
+  }
+
+  #clearResetTimer() {
+    if (this.resetTimer) clearTimeout(this.resetTimer)
+    this.resetTimer = null
+  }
+
+  terminateForHostExit() {
+    const record = this.current
+    if (record && this.current === record) {
+      // The Host is leaving: asynchronous grace timers cannot be relied on here.
+      // The leader may already be gone while descendants remain in its POSIX group.
+      this.#killNow(record, true)
+    }
+  }
+
+  #killNow(record, force) {
+    const child = record.child
+    if (!child?.pid) return
+    try {
+      if (process.platform === 'win32') {
+        if (record.closed) return
+        const result = spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], {
+          windowsHide: true,
+          stdio: 'ignore',
+          timeout: 2000,
+        })
+        if (result.error || result.status !== 0) {
+          this.logger.warn?.(`[FloatingAssistant] taskkill failed for desktop PID ${child.pid}; falling back to direct child termination`)
+          child.kill(force ? 'SIGKILL' : 'SIGTERM')
+        }
+      } else {
+        const signal = force ? 'SIGKILL' : 'SIGTERM'
+        try { process.kill(-child.pid, signal) } catch (error) {
+          if (error.code !== 'ESRCH' && !record.closed) child.kill(signal)
+        }
+      }
+    } catch (error) {
+      this.logger.warn?.(`[FloatingAssistant] Failed to terminate desktop PID ${child.pid}: ${errorMessage(error)}`)
+      try { child.kill(force ? 'SIGKILL' : 'SIGTERM') } catch {}
+    }
   }
 
   #startDemo(record) {

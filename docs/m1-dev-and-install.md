@@ -71,12 +71,12 @@ dsh-m1 --profile floating-assistant-m1-web-test \
 插件管理器验收清单：
 
 1. **安装/启用**：插件行显示自己的 `Floating Assistant` / `DSH 悬浮桌宠`、中英文描述与图标，而不是模板文案或通用图标；启用后恰好一个 Java 桌宠出现。
-2. **禁用**：桌宠收到 `host.shutdown` 后退出，进程监督器不继续重连，不出现第二个窗口。
+2. **禁用**：桌宠收到 `host.shutdown` 后退出，进程监督器不继续重连，不出现第二个窗口；POSIX 的 Host `exit`/默认信号路径会同步清理进程组，DSH 自有信号处理器仍走异步插件卸载。Host 被强杀时，官方 Kotlin 桌面端由独立 EOF 看门狗在 UI 卡住时也会强制退出。Windows 保证直接桌宠子进程清理；自行派生并遗留独立后代的第三方启动器需实现 EOF/父进程退出约定。
 3. **重新启用**：只启动一个新桌宠；崩溃重连预算仅在本次激活周期使用。
 4. **卸载**：先禁用并确认 PID 退出。插件管理器的卸载将 bundle 从 profile 启动列表移除并删除其条目；测试后还可执行 `dsh-m1 plugin --profile floating-assistant-m1-web-test remove @local/floating-assistant` 清除本地依赖记录。重新打开管理页确认条目已移除。
 5. **隔离确认**：不要修改 `desktop` profile 的 `package.json` 或 `cordis.patch.yml`。原始 `--dump-config` 可能包含全局层的敏感配置，不要直接贴到日志、工单或提交中。
 
-本地目录以 `link:` 安装，**profile 的 add 不会替源码目录安装它声明的依赖**，所以先执行上面的 `pnpm --dir plugin install ...`。插件使用普通的 Node 包导入，不依赖 `DSH_INSTALL_DIR`；后者在 shell 工具中存在并不保证 Desktop Host 进程也提供。`pnpm-lock.yaml` 固定依赖，`node_modules/` 不提交。源码改动后通过插件管理器禁用/启用重载；依赖变化先安装再重载。重复 `add` 不会刷新运行中的插件，出现 `already-installed` 不等于已验证新代码。缺失命令/JAR 或包解析失败会形成插件启动诊断，管理页显示 Problem 而不阻塞其他 DSH 插件；具体路径在启动终端的 Host 输出中。重连日志包含 exit code/signal、尝试次数和延迟，预算耗尽后修复运行时并重新启用以重置预算。
+本地目录以 `link:` 安装，**profile 的 add 不会替源码目录安装它声明的依赖**，所以先执行上面的 `pnpm --dir plugin install ...`。插件使用普通的 Node 包导入，不依赖 `DSH_INSTALL_DIR`；后者在 shell 工具中存在并不保证 Desktop Host 进程也提供。`pnpm-lock.yaml` 固定依赖，`node_modules/` 不提交。源码改动后通过插件管理器禁用/启用重载；依赖变化先安装再重载。重复 `add` 不会刷新运行中的插件，出现 `already-installed` 不等于已验证新代码。缺失命令/JAR 或包解析失败会形成插件启动诊断，管理页显示 Problem 而不阻塞其他 DSH 插件。生命周期日志默认写入 `~/.floating-assistant/logs/dsh-plugin[-<profile>]-<host-pid>.log`（2 MiB 轮转，保留一份 `.1`），可用 `logFile` 或 `FLOATING_ASSISTANT_LOG_FILE` 改路径、设为 `off` 关闭。默认不持久化协议错误原文、坏帧片段或原始 stderr；可信调试时可设 `verboseDesktopLogs: true`。重连日志包含 exit code/signal、尝试次数和延迟；默认 `maxRestarts: -1` 持续退避重试，有限预算耗尽后需修复运行时并重新启用插件。
 
 ## 4. 验收边界
 

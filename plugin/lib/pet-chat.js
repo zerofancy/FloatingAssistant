@@ -4,7 +4,6 @@ import { MAX_MESSAGE_BYTES } from '../protocol/v1/codec.mjs'
 const PREFIX = 'floating-assistant:'
 const TEXT_LIMIT = 24_000 // UTF-16 units; one escaped field fits in a protocol frame.
 const HISTORY_LIMIT = 100
-const signal = () => AbortSignal.timeout(20_000)
 const rpcIdOf = message => message?.source?.kind === 'user' ? message.source.rpcId : undefined
 const owned = id => typeof id === 'string' && id.startsWith(PREFIX)
 const answerId = turn => `pet-answer-${turn}`
@@ -99,11 +98,10 @@ const failures = {
   CHAT_INVALID: '请输入有效消息（最多 24000 字符）。',
   CHAT_FAILED: '本轮未能完成，请重试或到 DSH 查看详情。',
   CHAT_INTERRUPTED: '本轮已中断，请重试。',
-  CHAT_TIMEOUT: '等待桌宠回复超时，请重试。',
 }
 
 /** One owned turn, independent of the desktop process generation and other agents. */
-export function wirePetChat(ctx, supervisor, storage, { timeoutMs = 600_000, logger = console } = {}) {
+export function wirePetChat(ctx, supervisor, storage, { logger = console } = {}) {
   const controller = ctx.sessionController
   const transcripts = new WeakMap()
   const recovered = new WeakSet()
@@ -190,7 +188,7 @@ export function wirePetChat(ctx, supervisor, storage, { timeoutMs = 600_000, log
 
   function history(agent, { requestId, limit = HISTORY_LIMIT } = {}, generation) {
     const session = agent.session
-    const live = active?.agent === agent && !active.timedOut ? active : undefined
+    const live = active?.agent === agent ? active : undefined
     const rows = transcript(session).messages.filter(item => !live || item.turn === undefined || item.turn !== live.turn).map(item => item.row)
     if (live && !rows.some(row => row.clientMessageId === live.clientMessageId)) {
       rows.push({ id: live.rpcId, role: 'user', text: live.text, clientMessageId: live.clientMessageId, timestampMs: live.time })
@@ -227,19 +225,18 @@ export function wirePetChat(ctx, supervisor, storage, { timeoutMs = 600_000, log
         ...(text ? { text } : {}),
       }, requestId, id, generation)
     } else {
-      error(reason === 'timeout' ? 'CHAT_TIMEOUT' : !reason || reason === 'interrupted' ? 'CHAT_INTERRUPTED' : 'CHAT_FAILED', requestId, id, generation)
+      error(!reason || reason === 'interrupted' ? 'CHAT_INTERRUPTED' : 'CHAT_FAILED', requestId, id, generation)
     }
   }
 
   function release(run) {
     if (active !== run) return false
     active = undefined
-    clearTimeout(run.timer)
     return true
   }
 
   function finish(run, reason, text) {
-    if (release(run) && !run.reportedTimeout) terminal(run.requestId, run.agent?.id ?? sessionId, run.turn, reason, text)
+    if (release(run)) terminal(run.requestId, run.agent?.id ?? sessionId, run.turn, reason, text)
   }
 
   function isCurrent(run) {
@@ -299,24 +296,6 @@ export function wirePetChat(ctx, supervisor, storage, { timeoutMs = 600_000, log
     }
     const run = { requestId, clientMessageId, text, time: Date.now(), rpcId: PREFIX + clientMessageId, preview: '' }
     active = run
-    run.timer = setTimeout(async () => {
-      if (active !== run) return
-      run.timedOut = true
-      if (run.admitting && run.turn === undefined) {
-        // rc.5 checks the signal only at the entrance of prompt(); keep the
-        // reservation until admission settles so a late claim cannot escape.
-        run.reportedTimeout = true
-        error('CHAT_TIMEOUT', run.requestId, run.agent.id)
-        await cancelPending(run)
-        return
-      }
-      if (!run.ended) {
-        try { cancelClaimed(run) } catch { /* Report the timeout, not provider details. */ }
-        await discardPending(run)
-      }
-      finish(run, 'timeout')
-    }, timeoutMs)
-    run.timer.unref?.()
     try {
       run.ready = ensure()
       const agent = await run.ready
@@ -342,14 +321,12 @@ export function wirePetChat(ctx, supervisor, storage, { timeoutMs = 600_000, log
       }
       run.agent = agent
       if (run.cancelRequested) return finish(run, 'aborted')
-      run.admitting = true
-      await controller.prompt({ sessionId: agent.id, requestId: run.rpcId, mode: 'queue', content: [{ type: 'text', text }] }, signal())
-      run.admitting = false
+      await controller.prompt({ sessionId: agent.id, requestId: run.rpcId, mode: 'queue', content: [{ type: 'text', text }] }, new AbortController().signal)
       run.admitted = true
-      if (run.cancelRequested || run.timedOut) await cancelPending(run)
+      if (run.cancelRequested) await cancelPending(run)
       await idle(run)
     } catch {
-      if (release(run) && !run.reportedTimeout) error(run.agent ? 'CHAT_FAILED' : 'CHAT_UNAVAILABLE', requestId, sessionId)
+      if (release(run)) error(run.agent ? 'CHAT_FAILED' : 'CHAT_UNAVAILABLE', requestId, sessionId)
     }
   }
 
@@ -376,13 +353,13 @@ export function wirePetChat(ctx, supervisor, storage, { timeoutMs = 600_000, log
         return
       }
       run.turn = turn
-      if (run.cancelRequested || run.timedOut) {
+      if (run.cancelRequested) {
         try { cancelClaimed(run) } catch { finish(run, 'error') }
       }
     }),
     ctx.on('agent/assistant-stream', ({ agent, frame }) => {
       const run = active
-      if (!run || run.agent !== agent || !isCurrent(run) || run.ended || run.timedOut || run.turn === undefined) return
+      if (!run || run.agent !== agent || !isCurrent(run) || run.ended || run.turn === undefined) return
       if (frame.type === 'start' && frame.turn === run.turn) {
         run.attemptId = frame.attemptId
         run.separator = Boolean(run.preview)
@@ -407,7 +384,7 @@ export function wirePetChat(ctx, supervisor, storage, { timeoutMs = 600_000, log
       const run = active
       if (event.type !== 'turn/end' || run?.agent?.session !== session || run.turn !== event.data.turn || run.ended) return
       run.ended = true // Fence cancellation synchronously; never cancel a subsequent turn.
-      const reason = run.timedOut ? 'timeout' : event.data.reason.kind
+      const reason = event.data.reason.kind
       queueMicrotask(async () => {
         try {
           await discardPending(run) // A failure before step/start can return the claim to the inbox.

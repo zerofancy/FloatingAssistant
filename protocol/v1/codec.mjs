@@ -18,6 +18,7 @@ export const MESSAGE_TYPES = Object.freeze(new Set([
   'host.state.snapshot',
   'host.state.delta',
   'host.bubble',
+  'host.dismiss_reminders',
   'host.chat.history',
   'host.chat.stream',
   'host.chat.done',

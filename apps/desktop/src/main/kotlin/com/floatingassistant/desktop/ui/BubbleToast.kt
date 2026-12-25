@@ -45,10 +45,13 @@ data class BubbleMessage(
     val id: Long,
     val text: String,
     val tone: BubbleTone = BubbleTone.INFO,
+    /** Zero means persistent: only a click or DSH becoming active dismisses the message. */
     val durationMs: Long = 3500L,
     val actionLabel: String? = null,
     val onAction: (() -> Unit)? = null,
-)
+) {
+    val isPersistent: Boolean get() = durationMs == 0L
+}
 
 interface IBubbleController {
     val messages: List<BubbleMessage>
@@ -60,6 +63,7 @@ interface IBubbleController {
         onAction: (() -> Unit)? = null,
     )
     fun dismiss(id: Long)
+    fun dismissPersistent()
 }
 
 class DefaultBubbleController(
@@ -86,17 +90,29 @@ class DefaultBubbleController(
             onAction = onAction,
         )
         while (_messages.size >= maxVisible) {
-            _messages.removeAt(0)
+            val oldestTransient = _messages.indexOfFirst { !it.isPersistent }
+            if (oldestTransient < 0) {
+                // Persistent reminders never evict one another; a transient notice may be skipped.
+                if (!msg.isPersistent) return
+                break
+            }
+            _messages.removeAt(oldestTransient)
         }
         _messages.add(msg)
-        scope.launch {
-            delay(durationMs)
-            _messages.removeAll { it.id == msg.id }
+        if (durationMs > 0L) {
+            scope.launch {
+                delay(durationMs)
+                _messages.removeAll { it.id == msg.id }
+            }
         }
     }
 
     override fun dismiss(id: Long) {
         _messages.removeAll { it.id == id }
+    }
+
+    override fun dismissPersistent() {
+        _messages.removeAll { it.isPersistent }
     }
 }
 

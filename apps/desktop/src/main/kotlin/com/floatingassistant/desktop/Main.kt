@@ -373,7 +373,7 @@ fun main(args: Array<String>) = application {
                                     else -> BubbleTone.INFO
                                 }
                                 val durationMs = (env.payload["durationMs"]?.jsonPrimitive?.longOrNull ?: 3500L)
-                                    .coerceIn(1000L, 15_000L)
+                                    .coerceAtLeast(0L)
                                 val action = env.payload["action"]?.jsonPrimitive?.contentOrNull
                                 sharedBubbleController.show(
                                     text = text,
@@ -390,6 +390,9 @@ fun main(args: Array<String>) = application {
                                     },
                                 )
                             }
+                        }
+                        IpcProtocol.TYPE_HOST_DISMISS_REMINDERS -> {
+                            sharedBubbleController.dismissPersistent()
                         }
                         IpcProtocol.TYPE_HOST_SHUTDOWN -> {
                             System.err.println("[FloatingAssistant][IPC] Received host.shutdown, exiting cleanly")

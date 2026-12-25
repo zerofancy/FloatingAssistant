@@ -1,4 +1,5 @@
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { createEnvelope, encodeLine, MAX_MESSAGE_BYTES } from '../../protocol/v1/codec.mjs'
 
@@ -51,12 +52,27 @@ if (scenario !== 'no-heartbeat' && scenario !== 'no-ready') {
 }
 if (scenario === 'crash') setTimeout(() => process.exit(17), 60)
 if (scenario === 'ignore-shutdown') process.on('SIGTERM', () => {})
+if (scenario === 'orphan-exit') {
+  const descendantFile = process.argv.find(arg => arg.startsWith('--descendant-file='))?.slice('--descendant-file='.length)
+  const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: 'ignore' })
+  child.unref()
+  if (descendantFile) writeFileSync(descendantFile, String(child.pid))
+  setTimeout(() => process.exit(0), 60)
+}
 
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity })
 lines.on('line', line => {
   const envelope = JSON.parse(line)
   record({ type: envelope.type, requestId: envelope.requestId, payload: envelope.payload })
-  if (envelope.type === 'host.shutdown' && scenario !== 'ignore-shutdown') process.exit(0)
+  if (envelope.type === 'host.shutdown' && scenario !== 'ignore-shutdown') {
+    if (scenario === 'orphan') {
+      const descendantFile = process.argv.find(arg => arg.startsWith('--descendant-file='))?.slice('--descendant-file='.length)
+      const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: 'ignore' })
+      child.unref()
+      if (descendantFile) writeFileSync(descendantFile, String(child.pid))
+    }
+    process.exit(0)
+  }
 })
 process.stdin.on('end', () => {
   if (scenario !== 'ignore-shutdown') process.exit(0)

@@ -48,7 +48,7 @@
 | `desktop.chat.send` | 用户在浮窗发送聊天消息（M3） | `text`, `clientMessageId` |
 | `desktop.chat.cancel` | 用户点击停止生成（M3） | `targetRequestId` |
 | `desktop.chat.sync` | 请求同步专属会话历史与当前生成状态（M3） | `limit`（可选，默认 `50`） |
-| `desktop.action.open_dsh` | 用户点击提醒要求回到 DSH 主窗 | `reason`（如 `approval` / `question` / `chat_fallback`） |
+| `desktop.action.open_dsh` | 桌宠唤起 DSH 主窗；原生客户端可用时打开信封 `sessionId` 对应的会话 | `reason`（如 `bubble_action` / `chat_panel`） |
 | `protocol.error` | 上报收到的非法消息或协议错误 | `code`, `message`, `rawSnippet` |
 
 ### 3.2 Host → Desktop（宿主下行，写子进程 `stdin`）
@@ -59,7 +59,8 @@
 | `host.heartbeat_ack` | 心跳应答 | `serverTimeMs` |
 | `host.state.snapshot` | 全量状态快照（初始连接、重连或对齐时） | `status`, `summary`, `activeSessionCount`, `pendingAttention` |
 | `host.state.delta` | 增量状态变化 | `status`, `summary`, `toolName` |
-| `host.bubble` | 非模态气泡提醒 | `id`, `text`, `tone`（`info`/`success`/`warning`/`error`）, `durationMs`, `action`（可选 `open_dsh`） |
+| `host.bubble` | 非模态气泡提醒 | `id`, `text`, `tone`（`info`/`success`/`warning`/`error`）, `durationMs`（`0` 表示驻留，点击或 DSH 回到前台才关闭）, `action`（可选 `open_dsh`） |
+| `host.dismiss_reminders` | DSH 原生窗口回到前台时清除驻留提醒，不影响定时提示 | `{}` |
 | `host.chat.history` | 下发专属会话历史快照与生成中状态（M3） | `sessionId`, `messages`（`{id, clientMessageId?, role, text, timestampMs}`）, `streaming`, `activeRequestId` |
 | `host.chat.stream` | 专属会话流式回复增量（M3） | `delta`, `messageId` |
 | `host.chat.done` | 专属会话本轮回复完成（M3） | `messageId`, `finishReason`（`stop`/`cancelled`）, `text`（可选最终正文对齐） |

@@ -72,12 +72,20 @@ test('reminder identities are scoped and bounded, and DND is a Host filter', () 
   const first = reminders.take('s1', 'question', 'call-1')
   assert.equal(first.action, 'open_dsh')
   assert.equal(first.tone, 'warning')
+  assert.equal(first.durationMs, 4500, 'unrelated question reminders keep their existing lifetime')
   assert.equal(reminders.take('s1', 'question', 'call-1'), null)
   assert.notEqual(reminders.take('s2', 'question', 'call-1').id, first.id)
   assert.notEqual(reminders.take('s1', 'permission', 'call-1').id, first.id)
   assert.equal(reminders.take('s1', 'question', 'call-1').id, first.id, 'old keys are evicted')
   for (const config of [{ remindersEnabled: false }, { dnd: true }]) {
     assert.equal(new ReminderPolicy(config).take('s1', 'completed', 1), null)
+  }
+})
+
+test('completion and approval reminders stay until clicked or DSH becomes active', () => {
+  const reminders = new ReminderPolicy()
+  for (const kind of ['completed', 'permission']) {
+    assert.equal(reminders.take('s1', kind, `request-${kind}`).durationMs, 0, kind)
   }
 })
 

@@ -27,6 +27,8 @@ class StdioIpcClient(
     private val onMessage: (IpcEnvelope) -> Unit,
     private val onEof: () -> Unit = {},
     private val isChatOpenProvider: () -> Boolean = { false },
+    private val eofExitGraceMs: Long = 1500L,
+    private val hardExit: (Int) -> Unit = { Runtime.getRuntime().halt(it) },
 ) {
     private val seqCounter = AtomicLong(1L)
     private val startedAtMs = System.currentTimeMillis()
@@ -39,6 +41,7 @@ class StdioIpcClient(
     }
     private var heartbeatTask: ScheduledFuture<*>? = null
     private var readerThread: Thread? = null
+    @Volatile private var eofWatchdogThread: Thread? = null
 
     fun start(
         appVersion: String,
@@ -80,6 +83,7 @@ class StdioIpcClient(
         heartbeatTask?.cancel(false)
         scheduler.shutdownNow()
         readerThread?.interrupt()
+        eofWatchdogThread?.interrupt()
     }
 
     fun send(
@@ -208,6 +212,22 @@ class StdioIpcClient(
             }
         } finally {
             if (running.get()) {
+                // UI shutdown is dispatched to Swing. Do not let a blocked EDT keep an orphan JVM alive.
+                eofWatchdogThread = Thread {
+                    try {
+                        Thread.sleep(eofExitGraceMs.coerceAtLeast(0L))
+                        if (running.get()) {
+                            System.err.println("[FloatingAssistant][IPC] UI did not exit after Host EOF; forcing JVM exit")
+                            hardExit(0)
+                        }
+                    } catch (_: InterruptedException) {
+                        // Normal application shutdown cancelled the watchdog.
+                    }
+                }.apply {
+                    name = "fa-ipc-eof-watchdog"
+                    isDaemon = true
+                    start()
+                }
                 onEof()
             }
         }

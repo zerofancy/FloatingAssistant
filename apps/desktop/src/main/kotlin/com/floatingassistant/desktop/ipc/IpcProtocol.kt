@@ -28,6 +28,7 @@ object IpcProtocol {
     const val TYPE_HOST_STATE_SNAPSHOT = "host.state.snapshot"
     const val TYPE_HOST_STATE_DELTA = "host.state.delta"
     const val TYPE_HOST_BUBBLE = "host.bubble"
+    const val TYPE_HOST_DISMISS_REMINDERS = "host.dismiss_reminders"
     const val TYPE_HOST_CHAT_HISTORY = "host.chat.history"
     const val TYPE_HOST_CHAT_STREAM = "host.chat.stream"
     const val TYPE_HOST_CHAT_DONE = "host.chat.done"
@@ -49,6 +50,7 @@ object IpcProtocol {
         TYPE_HOST_STATE_SNAPSHOT,
         TYPE_HOST_STATE_DELTA,
         TYPE_HOST_BUBBLE,
+        TYPE_HOST_DISMISS_REMINDERS,
         TYPE_HOST_CHAT_HISTORY,
         TYPE_HOST_CHAT_STREAM,
         TYPE_HOST_CHAT_DONE,

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 const PLUGIN_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const REPOSITORY_DIR = resolve(PLUGIN_DIR, '..')
+export const DEFAULT_RESTART_RESET_MS = 30_000
 
 const ENV_ALLOWLIST = new Set([
   'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE',
@@ -115,10 +116,13 @@ export function resolveDesktopLaunch(config = {}, env = process.env, runtime = p
     mockDemoOnReady: parseBoolean(config.mockDemoOnReady ?? env.FLOATING_ASSISTANT_MOCK_DEMO, false, 'mockDemoOnReady'),
     remindersEnabled: parseBoolean(config.remindersEnabled ?? env.FLOATING_ASSISTANT_REMINDERS_ENABLED, true, 'remindersEnabled'),
     dnd: parseBoolean(config.dnd ?? env.FLOATING_ASSISTANT_DND, false, 'dnd'),
+    verboseDesktopLogs: parseBoolean(config.verboseDesktopLogs ?? env.FLOATING_ASSISTANT_VERBOSE_DESKTOP_LOGS, false, 'verboseDesktopLogs'),
     readyTimeoutMs: positiveInteger(config.readyTimeoutMs ?? env.FLOATING_ASSISTANT_READY_TIMEOUT_MS, 20000, 'readyTimeoutMs', { minimum: 100 }),
     heartbeatIntervalMs: positiveInteger(config.heartbeatIntervalMs ?? env.FLOATING_ASSISTANT_HEARTBEAT_INTERVAL_MS, 10000, 'heartbeatIntervalMs', { minimum: 2 }),
     heartbeatTimeoutMs: positiveInteger(config.heartbeatTimeoutMs ?? env.FLOATING_ASSISTANT_HEARTBEAT_TIMEOUT_MS, 30000, 'heartbeatTimeoutMs', { minimum: 10 }),
-    maxRestarts: positiveInteger(config.maxRestarts ?? env.FLOATING_ASSISTANT_MAX_RESTARTS, 3, 'maxRestarts', { minimum: 0, maximum: 5 }),
+    // -1 keeps retrying with capped backoff; 0 disables reconnects; N allows N retries.
+    maxRestarts: positiveInteger(config.maxRestarts ?? env.FLOATING_ASSISTANT_MAX_RESTARTS, -1, 'maxRestarts', { minimum: -1, maximum: 5 }),
+    restartResetMs: positiveInteger(config.restartResetMs ?? env.FLOATING_ASSISTANT_RESTART_RESET_MS, DEFAULT_RESTART_RESET_MS, 'restartResetMs', { minimum: 100, maximum: 300000 }),
     restartBackoffMs: positiveInteger(config.restartBackoffMs, 500, 'restartBackoffMs', { minimum: 1, maximum: 10000 }),
     shutdownGraceMs: positiveInteger(config.shutdownGraceMs, 1200, 'shutdownGraceMs', { minimum: 10, maximum: 10000 }),
   }
